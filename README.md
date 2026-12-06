@@ -116,17 +116,17 @@ Offline pytest suite: the hash embedder plus a temporary embedded Qdrant. It cov
 You do **not** need to install Python yourself. `uv` reads `.python-version` and fetches Python 3.13.
 
 ### Run it
-The commands are the same on macOS (Terminal) and Windows (PowerShell):
+The commands are the same on macOS (Terminal) and Windows (PowerShell). `uv sync` creates `.venv` with Python 3.13 and all dependencies; `rc doctor` checks the setup; the first `rc ingest` downloads the embedding model (~67 MB).
 
 ```bash
 git clone https://github.com/handaanmol/resilience-copilot.git
 cd resilience-copilot
-uv sync                              # creates .venv with Python 3.13 and all dependencies
-uv run rc doctor                     # checks Python, corpus, model and Qdrant
-uv run rc ingest --recreate          # first run downloads the embedding model (~67 MB)
+uv sync
+uv run rc doctor
+uv run rc ingest --recreate
 uv run rc search "card payments failing, processor returning 429"
 uv run rc compare "x509 handshake failure"
-uv run pytest                        # offline test suite
+uv run pytest
 ```
 
 Expected output of `rc ingest`:
@@ -171,16 +171,16 @@ All settings are environment variables. None are required.
 
 Setting a variable:
 ```bash
-export RC_EMBEDDER=hash            # macOS / Linux
+export RC_EMBEDDER=hash
 ```
 ```powershell
-$env:RC_EMBEDDER = "hash"          # Windows PowerShell
+$env:RC_EMBEDDER = "hash"
 ```
 
 **Qdrant in Docker** (both platforms):
 ```bash
 docker compose up -d
-export RC_QDRANT_URL=http://localhost:6333      # PowerShell: $env:RC_QDRANT_URL = "http://localhost:6333"
+export RC_QDRANT_URL=http://localhost:6333
 uv run rc ingest --recreate
 ```
 
@@ -197,6 +197,8 @@ Run `uv run rc doctor` first. It names the failing piece.
 | `Could not load embedding model` | No access to Hugging Face (proxy or offline). Fix the network, or use `RC_EMBEDDER=hash` for a low-quality offline run. |
 | `another rc process ... is using the embedded Qdrant folder` | Embedded Qdrant allows one process. Close the other one, or use the Docker server. |
 | Windows: `uv` not found after install | Open a new PowerShell window so `PATH` refreshes. |
+| macOS: `ModuleNotFoundError: No module named 'resilience_copilot'` | Python 3.13 skips `.pth` files that macOS marks as hidden, so the editable install is ignored. Run `chflags nohidden .venv/lib/python3.13/site-packages/*.pth`, or rebuild: `rm -rf .venv && uv sync`. |
+| zsh: `unknown revision or path` / errors on `#` | zsh treats `#` in typed commands as text. Don't paste trailing comments, or run `setopt interactivecomments`. |
 
 ---
 
