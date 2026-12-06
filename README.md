@@ -29,6 +29,8 @@ whether an agent is actually reliable.
 
 ## How it works
 
+> **New here?** Read [docs/user-journey.md](docs/user-journey.md): two real questions followed step by step through the pipeline, with real output.
+
 ```mermaid
 flowchart LR
     subgraph Ingest["rc ingest"]
@@ -146,6 +148,7 @@ Done: 77 chunks in ~5s
 | `uv run rc ingest [--recreate]` | Load → chunk → embed → upsert into Qdrant. `--recreate` rebuilds the collection |
 | `uv run rc search "q" [-k 5] [--mode hybrid\|dense\|sparse] [--type runbook\|postmortem] [--service NAME]` | Search, with snippets |
 | `uv run rc compare "q"` | Same query in dense, sparse and hybrid mode side by side; the easiest way to *see* why hybrid wins |
+| `uv run rc trace "q"` | **Learning tool:** every step for one query (tokens, vectors, dense/sparse rankings, RRF fusion, inside the winning chunk) |
 | `uv run rc chunks [DOC_ID]` | Show how documents were chunked, and the exact text that gets embedded |
 
 Try these two queries with `compare`:
@@ -225,7 +228,8 @@ resilience-copilot/
 │   └── cli.py                 # `rc` command
 ├── tests/                     # offline pytest suite
 └── docs/
-    └── BRIEF.md               # goals and decision log
+    ├── BRIEF.md               # goals and decision log
+    └── user-journey.md        # one question, step by step, with real output
 ```
 
 ---

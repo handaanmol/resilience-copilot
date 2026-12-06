@@ -5,6 +5,7 @@
   rc search "query" [-k 5] [--mode hybrid|dense|sparse] [--type runbook|postmortem] [--service NAME]
   rc compare "query"              same query in dense, sparse and hybrid, side by side
   rc chunks [DOC_ID]              show how documents were chunked
+  rc trace "query"                every retrieval step for one query, explained
 """
 
 from __future__ import annotations
@@ -91,6 +92,104 @@ def cmd_chunks(args) -> int:
     return 0
 
 
+def _bar(title: str) -> None:
+    print(f"\n{'=' * 78}\n{title}\n{'=' * 78}")
+
+
+def cmd_trace(args) -> int:
+    """Show every step of retrieval for ONE query: a learning tool."""
+    from qdrant_client import models
+
+    from . import sparse
+    from .store import DENSE, SPARSE
+
+    s = get_settings()
+    store = Store(s)
+    q = args.query
+    k = args.k
+
+    _bar("STEP 1  The question")
+    print(f'"{q}"')
+
+    _bar("STEP 2  Question -> keyword tokens (sparse / BM25), see sparse.py")
+    toks = sorted(set(sparse.tokenize(q)))
+    print(f"tokens after lowercasing + dropping stop words: {toks}")
+    idx, _ = sparse.query_vector(q)
+    print(f"each token becomes a number (hash) Qdrant can index: {dict(zip(toks, [sparse.term_index(t) for t in toks]))}")
+
+    _bar("STEP 3  Question -> meaning vector (dense), see embeddings.py")
+    qv = store.embedder.embed_query(q)
+    print(f"model: {store.embedder.name}")
+    print(f"vector: {len(qv)} numbers, first 6 = {[round(x, 3) for x in qv[:6]]} ...")
+
+    name = s.collection
+    store._check_ready()
+
+    def run(using, query):
+        return store.client.query_points(name, query=query, using=using, limit=k, with_payload=True).points
+
+    dense_pts = run(DENSE, qv)
+    sparse_pts = run(SPARSE, models.SparseVector(indices=idx, values=[1.0] * len(idx))) if idx else []
+    fused = store.search(q, k=k, mode="hybrid")
+
+    def label(p):
+        return f"{p.payload['doc_id']}/{p.payload['section']}"
+
+    _bar(f"STEP 4  Dense search: closest meaning (cosine similarity, 1.0 = identical)")
+    for i, p in enumerate(dense_pts, 1):
+        print(f"  {i}. {p.score:.3f}  {label(p)}")
+
+    _bar("STEP 5  Sparse search: shared keywords (BM25 score, higher = more/rarer matches)")
+    if not sparse_pts:
+        print("  (no keywords left after stop words: sparse search skipped)")
+    for i, p in enumerate(sparse_pts, 1):
+        print(f"  {i}. {p.score:.3f}  {label(p)}")
+
+    _bar("STEP 6  Hybrid: Reciprocal Rank Fusion merges the two RANKINGS (not the scores)")
+    d_rank = {label(p): i for i, p in enumerate(dense_pts, 1)}
+    s_rank = {label(p): i for i, p in enumerate(sparse_pts, 1)}
+    print("  A chunk ranked high in BOTH lists wins. Scores below are Qdrant's fused scores.")
+    for i, h in enumerate(fused, 1):
+        lab = f"{h.doc_id}/{h.section}"
+        print(f"  {i}. {h.score:.3f}  {lab:<55} dense #{d_rank.get(lab, '-')}  sparse #{s_rank.get(lab, '-')}")
+
+    if not fused:
+        return 0
+    top = fused[0]
+    _bar(f"STEP 7  Look inside the winning chunk: {top.doc_id} / {top.section}")
+    pt = store.client.scroll(
+        name,
+        scroll_filter=models.Filter(must=[
+            models.FieldCondition(key="doc_id", match=models.MatchValue(value=top.doc_id)),
+            models.FieldCondition(key="section", match=models.MatchValue(value=top.section)),
+        ]),
+        limit=1, with_payload=True, with_vectors=True,
+    )[0][0]
+    pl = pt.payload
+    print(f"source file : data/corpus/.../{pl['source_path']}")
+    print(f"stored with : services={pl['services']} severity={pl['severity']} chunk #{pl['chunk_index']}")
+    from .chunking import contextual_header  # noqa
+    print("\nText that was EMBEDDED at ingest (header + section):")
+    header = f"{pl['doc_type'].title()} {pl['doc_id']}: {pl['title']}\nServices: {', '.join(pl['services'])}\nSection: {pl['section']}"
+    print("  | " + "\n  | ".join((header + "\n\n" + pl["text"]).splitlines()[:14]))
+    dv = pt.vector[DENSE]
+    print(f"\nIts dense vector: {len(dv)} numbers, first 6 = {[round(x, 3) for x in dv[:6]]} ...")
+    cos = sum(a * b for a, b in zip(dv, qv))
+    print(f"Cosine(question, chunk) = {cos:.3f}  <- that is the dense score from step 4")
+    sv = pt.vector[SPARSE]
+    weights = dict(zip(sv.indices, sv.values))
+    chunk_toks = set(sparse.tokenize(header + "\n\n" + pl["text"]))
+    shared = [(t, weights.get(sparse.term_index(t), 0.0)) for t in toks if t in chunk_toks]
+    print(f"Keywords shared with the question (with this chunk's BM25 term weight): "
+          f"{[(t, round(w, 2)) for t, w in shared] or 'none'}")
+
+    _bar("STEP 8  What happens next (milestones 2-3)")
+    print("  These top chunks become the tool result of `search_knowledge_base` (MCP server),")
+    print("  and the agent reads them to write an answer that cites doc ids.")
+    store.close()
+    return 0
+
+
 def cmd_doctor(args) -> int:
     s = get_settings()
     ok = True
@@ -138,6 +237,11 @@ def main(argv: list[str] | None = None) -> int:
     pc.add_argument("query")
     pc.add_argument("-k", type=int, default=3)
     pc.set_defaults(fn=cmd_compare)
+
+    pt = sub.add_parser("trace", help="show every retrieval step for one query (learning tool)")
+    pt.add_argument("query")
+    pt.add_argument("-k", type=int, default=5)
+    pt.set_defaults(fn=cmd_trace)
 
     pk = sub.add_parser("chunks", help="show how documents are chunked")
     pk.add_argument("doc_id", nargs="?")
