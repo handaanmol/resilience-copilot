@@ -299,6 +299,19 @@ Instead of a crash, it gets an error **it can act on**:
 Other errors work the same way: an unknown service name returns the list of valid ones, and a missing index says "run `rc ingest`".
 Invalid input (a 1-character query, an id like `retry storm`) is rejected by the schema before any code runs.
 
+### Step 5: what MCP Inspector revealed: one document crowds out the rest
+Calling `search_knowledge_base` with just `"retry storm"` in MCP Inspector returned **5 sections, all from INC-2026-021**:
+Action items, Contributing factors, Root cause, *What went well*, Timeline. The circuit-breaker runbook RB-005 didn't
+make the list.
+
+Why: every chunk carries its document's **context header**, and this document's title contains "Retry storm". So
+*every* section of it matches, even "What went well", which says nothing about retries. The header that makes chunks
+understandable also makes all of a document's chunks look relevant together.
+
+For an on-call engineer, five slices of one postmortem is a worse answer than *one incident + one runbook*. Fixes to
+**measure** in milestone 5: cap results per document (Qdrant can group results by `doc_id`), rank low-value sections
+lower, or rely on the agent following `related` links (milestone 3).
+
 **Takeaway:** for an AI, **the interface is the product**. Clear names, constrained inputs and errors with hints
 decide whether the agent recovers or goes in circles.
 
