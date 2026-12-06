@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.data/
+.pytest_cache/
+.env
+dist/
+
+# Personal, local-only context (never commit)
+CLAUDE.local.md
+private/

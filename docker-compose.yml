@@ -1,0 +1,14 @@
+# Optional: run Qdrant as a server instead of embedded mode.
+#   docker compose up -d
+#   export RC_QDRANT_URL=http://localhost:6333
+#   uv run rc ingest --recreate
+# Dashboard: http://localhost:6333/dashboard
+services:
+  qdrant:
+    image: qdrant/qdrant:latest
+    ports:
+      - "6333:6333"
+    volumes:
+      - qdrant_data:/qdrant/storage
+volumes:
+  qdrant_data:
