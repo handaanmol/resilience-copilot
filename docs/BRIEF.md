@@ -28,3 +28,9 @@ and is then stress-tested with chaos experiments.
 - Local embeddings with fastembed `bge-small-en-v1.5`; BM25 computed in our code; hash embedder for offline tests.
 - Plain Anthropic SDK + MCP client for agents, so the patterns are visible rather than hidden by a framework.
 - Python pinned to 3.13 (onnxruntime has no 3.15 wheels).
+- MCP tools renamed from the first draft: `search_runbooks` -> `search_knowledge_base` (it searches postmortems too; tool names drive tool choice), `get_incident` -> `get_document` (one tool for both kinds, fewer choices for the model).
+- Also expose one resource (`kb://services`) and one prompt (`triage_incident`) to cover all three MCP primitives.
+- Notes go to an append-only JSONL file; source documents are never edited by the agent.
+- Errors: JSON tool errors with `error_code` + `hint`, so the model can recover (retry, fix input, follow a suggested id).
+- Embedded Qdrant is opened per tool call (not held), so `rc ingest` can run while the server is idle.
+- `mcp` moved from an optional extra to a core dependency.

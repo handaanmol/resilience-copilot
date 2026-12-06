@@ -208,6 +208,8 @@ test questions (milestone 5), try a change, and measure again. Candidates:
 
 ## Try it yourself
 
+See [SETUP.md](SETUP.md#6-connect-an-mcp-client) for MCP Inspector and Claude Code.
+
 ```bash
 uv run rc trace "x509 handshake failure"
 uv run rc trace "payments slow after the provider started struggling"
@@ -237,8 +239,72 @@ uv run rc compare "database failover took too long"
 
 ---
 
+## Layer 2: the same question, asked by an AI through MCP
+
+So far a human typed `rc search`. Now an **AI client** asks the same question by calling a **tool** on the local
+MCP server. The search underneath is identical; what changes is the *interface*: typed inputs, structured outputs,
+and errors the AI can understand.
+
+```mermaid
+sequenceDiagram
+    participant AI as MCP client (Claude Code / agent)
+    participant S as rc-mcp server
+    participant Q as Qdrant + corpus
+    AI->>S: tools/list
+    S-->>AI: 3 tools with input schemas + descriptions
+    AI->>S: call search_knowledge_base(query, k=3)
+    S->>Q: hybrid search (same as rc search)
+    Q-->>S: top sections
+    S-->>AI: structured result (doc_id, section, text, score)
+    AI->>S: call get_document("INC-2026-021")
+    S-->>AI: full postmortem, sections, related: RB-001, RB-005
+```
+
+### Step 1: the AI discovers the tools
+On connect, the client asks for the tool list. It gets names, descriptions and **input schemas**. For example, the
+schema says `query` must be 3–500 characters and `doc_type` must be one of `any`, `runbook` or `postmortem`. The AI decides
+which tool to call from the **name and description alone**, which is why the tool is called `search_knowledge_base`
+and not `search_runbooks`: it searches postmortems too.
+
+### Step 2: the AI calls `search_knowledge_base`
+```json
+{"query": "payments slow after the provider started struggling", "k": 3}
+```
+The result is the same ranking you saw in Journey 2, now as structured data the AI can read field by field:
+```
+RB-001 / Step 4: Check recent changes   0.6667
+INC-2026-021 / Impact                   0.5
+RB-004 / Step 3: Slow consumer          0.5
+```
+
+### Step 3: the AI follows up with `get_document`
+It sees `INC-2026-021` in the hits and asks for the whole thing:
+```json
+{"doc_id": "INC-2026-021"}
+```
+It gets the full retry-storm postmortem as 7 sections, plus `related: ["RB-001", "RB-005"]`. That second
+link is the circuit-breaker runbook, which the first search ranked poorly. **Following links recovers what the
+search missed.** This is one reason an agent (milestone 3) can do better than a single search.
+
+### Step 4: when something goes wrong
+The AI typed an id that doesn't exist:
+```json
+{"doc_id": "INC-2026-022"}
+```
+Instead of a crash, it gets an error **it can act on**:
+```json
+{"error_code": "NOT_FOUND", "message": "No document INC-2026-022.",
+ "hint": "Closest ids: INC-2026-042, INC-2026-027, INC-2026-021. Use search_knowledge_base to find ids."}
+```
+Other errors work the same way: an unknown service name returns the list of valid ones, and a missing index says "run `rc ingest`".
+Invalid input (a 1-character query, an id like `retry storm`) is rejected by the schema before any code runs.
+
+**Takeaway:** for an AI, **the interface is the product**. Clear names, constrained inputs and errors with hints
+decide whether the agent recovers or goes in circles.
+
+---
+
 ## What's next
 
-Right now a human runs `rc search`. Next:
-- **Milestone 2:** an **MCP server** wraps this search as tools that any AI client (Claude Code, Claude Desktop, our own agents) can call.
-- **Milestone 3:** **agents** use those tools. A retriever rewrites the question and searches, an analyst connects incident to runbook, and a writer produces an answer that cites doc ids.
+- **Milestone 3:** **agents** use these tools. A retriever rewrites the question ("provider" -> "card-processor") and searches,
+  an analyst follows links between incidents and runbooks, a writer drafts the answer with citations, and a reviewer checks it.

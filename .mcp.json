@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "resilience-copilot": {
+      "type": "stdio",
+      "command": "uv",
+      "args": ["run", "rc-mcp"]
+    }
+  }
+}

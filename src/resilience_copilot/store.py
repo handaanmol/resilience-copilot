@@ -1,7 +1,16 @@
-"""Qdrant vector store: one collection, two named vectors (dense + BM25 sparse).
+"""Qdrant vector store: one collection, two named vectors per chunk (dense + BM25 sparse).
 
-Same code runs embedded (QdrantClient(path=...), no Docker) or against a server
-(QdrantClient(url=...), docker compose). Embedded mode allows one process at a time.
+- Ingest: `recreate()` creates the collection, `upsert()` embeds chunks and stores both vectors + payload.
+- Search: `search()` runs dense, sparse or hybrid (both, fused with Reciprocal Rank Fusion) with optional
+  filters on doc_type and service.
+- Errors are StoreError with one actionable sentence (missing collection, dimension mismatch, empty query).
+
+The same code runs embedded (QdrantClient(path=...), no Docker; one process at a time) or against a
+server (QdrantClient(url=...), docker compose).
+
+Input:  Chunk objects (ingest), a question string (search).
+Output: Hit objects.
+Used by: cli.py, mcp_server.py.
 """
 
 from __future__ import annotations
@@ -24,11 +33,19 @@ _NS = uuid.UUID("6f1c2a52-6d2b-4b8e-9a51-2f1f0f5c9a10")
 
 
 class StoreError(RuntimeError):
+    """Raised for user-fixable store problems; the message says exactly what to run."""
     pass
 
 
 @dataclass
 class Hit:
+    """One search result: a chunk plus its score.
+
+    Attributes:
+        score: Cosine similarity (dense), BM25 score (sparse) or fused RRF score (hybrid). Compare only
+            within one result list.
+        doc_id, doc_type, title, section, text, services, severity: From the chunk payload.
+    """
     score: float
     doc_id: str
     doc_type: str
@@ -40,7 +57,18 @@ class Hit:
 
 
 class Store:
+    """All Qdrant access for the project. Create one per process (CLI) or per call (MCP server)."""
     def __init__(self, settings: Settings, embedder: Embedder | None = None):
+        """Open the Qdrant client (server if RC_QDRANT_URL is set, else embedded folder).
+
+        Args:
+            settings: From get_settings().
+            embedder: An Embedder to use; None means load lazily from settings when first needed
+                (so commands that fail early never pay for loading the model).
+
+        Raises:
+            RuntimeError: From qdrant-client if the embedded folder is locked by another process.
+        """
         self.s = settings
         self._embedder = embedder  # None = load lazily, only when a vector is needed
         if settings.qdrant_url:
@@ -51,15 +79,29 @@ class Store:
 
     @property
     def embedder(self) -> Embedder:
+        """The dense embedder, created on first access if none was passed in.
+
+        Returns:
+            An object implementing Embedder.
+        """
         if self._embedder is None:
             self._embedder = get_embedder(self.s.embedder, self.s.dense_model, str(self.s.model_cache))
         return self._embedder
 
     def collection_exists(self) -> bool:
+        """Whether the configured collection exists.
+
+        Returns:
+            True if it exists.
+        """
         return self.client.collection_exists(self.s.collection)
 
     # ---------- write ----------
     def recreate(self) -> None:
+        """Drop (if present) and create the collection with a `dense` (cosine) and a `bm25` (sparse, IDF) vector.
+
+        In server mode, also creates keyword payload indexes on doc_type, services and doc_id for fast filters.
+        """
         name = self.s.collection
         if self.client.collection_exists(name):
             self.client.delete_collection(name)
@@ -73,6 +115,16 @@ class Store:
                 self.client.create_payload_index(name, field, models.PayloadSchemaType.KEYWORD)
 
     def upsert(self, chunks: list[Chunk]) -> int:
+        """Embed chunks and write them to Qdrant (creating the collection if needed).
+
+        Point ids are uuid5(doc_id#chunk_index), so re-ingesting overwrites instead of duplicating.
+
+        Args:
+            chunks: Chunks from chunking.chunk_document.
+
+        Returns:
+            Number of points written.
+        """
         if not self.client.collection_exists(self.s.collection):
             self.recreate()
         avg_len = sparse.average_length([c.embed_text for c in chunks])
@@ -104,6 +156,12 @@ class Store:
 
     # ---------- read ----------
     def _check_ready(self) -> None:
+        """Fail fast with a clear message unless the collection exists and matches the embedder.
+
+        Raises:
+            StoreError: If the collection is missing, or its vector size differs from the embedder's
+                (built with another RC_EMBEDDER).
+        """
         name = self.s.collection
         if not self.client.collection_exists(name):
             where = self.s.qdrant_url or self.s.qdrant_path
@@ -120,6 +178,14 @@ class Store:
             )
 
     def count(self) -> int:
+        """Number of points (chunks) in the collection.
+
+        Returns:
+            Exact count.
+
+        Raises:
+            StoreError: If the collection isn't ready.
+        """
         self._check_ready()
         return self.client.count(self.s.collection, exact=True).count
 
@@ -131,6 +197,22 @@ class Store:
         doc_type: str | None = None,
         service: str | None = None,
     ) -> list[Hit]:
+        """Search the knowledge base.
+
+        Args:
+            query: The question; must not be empty.
+            k: Number of results to return.
+            mode: "hybrid" (default), "dense" (meaning only) or "sparse" (keywords only).
+                A query with only stop words falls back to dense.
+            doc_type: Optional filter, "runbook" or "postmortem".
+            service: Optional filter, a service name such as "payments-api".
+
+        Returns:
+            Up to k Hits, best first.
+
+        Raises:
+            StoreError: If the query is empty or the collection isn't ready.
+        """
         if not query or not query.strip():
             raise StoreError("Query is empty.")
         self._check_ready()
@@ -182,4 +264,5 @@ class Store:
         ]
 
     def close(self) -> None:
+        """Close the Qdrant client and release the embedded-mode folder lock."""
         self.client.close()

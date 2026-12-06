@@ -1,11 +1,15 @@
-"""`rc` command line.
+"""The `rc` command line: build the index, search it, and inspect how retrieval works.
 
-  rc doctor                       check Python, model, Qdrant and the collection
-  rc ingest [--recreate]          load corpus -> chunk -> embed -> Qdrant
-  rc search "query" [-k 5] [--mode hybrid|dense|sparse] [--type runbook|postmortem] [--service NAME]
-  rc compare "query"              same query in dense, sparse and hybrid, side by side
-  rc chunks [DOC_ID]              show how documents were chunked
-  rc trace "query"                every retrieval step for one query, explained
+Commands:
+    rc doctor                     check Python, corpus, Qdrant, embedder and collection
+    rc ingest [--recreate]        load corpus -> chunk -> embed -> Qdrant
+    rc search "q" [-k 5] [--mode hybrid|dense|sparse] [--type runbook|postmortem] [--service NAME]
+    rc compare "q"                dense, sparse and hybrid rankings side by side
+    rc trace "q"                  every retrieval step for one question, explained (docs/user-journey.md)
+    rc chunks [DOC_ID]            how documents were chunked
+
+Errors from the store, embedder or corpus are printed as one line (exit code 2), never as a traceback.
+Entry point: `rc = "resilience_copilot.cli:main"` in pyproject.toml.
 """
 
 from __future__ import annotations
@@ -24,10 +28,23 @@ from .store import Store, StoreError
 
 
 def _step(msg: str) -> None:
+    """Print one progress line ("-> ...") and flush, so slow steps show immediately.
+
+    Args:
+        msg: Text to print.
+    """
     print(f"-> {msg}", flush=True)
 
 
 def cmd_ingest(args) -> int:
+    """`rc ingest`: load the corpus, chunk it, embed it and write it to Qdrant.
+
+    Args:
+        args: Parsed CLI args; uses `args.recreate` (drop and rebuild the collection).
+
+    Returns:
+        Exit code 0 on success.
+    """
     s = get_settings()
     t0 = time.perf_counter()
     _step(f"Loading corpus from {s.corpus_dir}")
@@ -50,6 +67,12 @@ def cmd_ingest(args) -> int:
 
 
 def _print_hits(hits, width=100) -> None:
+    """Print search hits as numbered blocks with score, doc id, section, services and a snippet.
+
+    Args:
+        hits: Hits from Store.search.
+        width: Line width for wrapping snippets.
+    """
     for i, h in enumerate(hits, 1):
         print(f"{i}. [{h.score:.3f}] {h.doc_id} ({h.doc_type}) - {h.title}")
         print(f"   section: {h.section} | services: {', '.join(h.services)}")
@@ -58,6 +81,14 @@ def _print_hits(hits, width=100) -> None:
 
 
 def cmd_search(args) -> int:
+    """`rc search`: run one search and print the hits.
+
+    Args:
+        args: Parsed CLI args: query, k, mode, type, service.
+
+    Returns:
+        Exit code 0.
+    """
     store = Store(get_settings())
     hits = store.search(args.query, k=args.k, mode=args.mode, doc_type=args.type, service=args.service)
     if not hits:
@@ -68,6 +99,14 @@ def cmd_search(args) -> int:
 
 
 def cmd_compare(args) -> int:
+    """`rc compare`: run the same query in dense, sparse and hybrid mode and print one ranking per line.
+
+    Args:
+        args: Parsed CLI args: query, k.
+
+    Returns:
+        Exit code 0.
+    """
     store = Store(get_settings())
     print(f'Query: "{args.query}"\n')
     for mode in ("dense", "sparse", "hybrid"):
@@ -79,6 +118,14 @@ def cmd_compare(args) -> int:
 
 
 def cmd_chunks(args) -> int:
+    """`rc chunks`: show chunk counts and sizes per document; with a DOC_ID, also print chunk #0's embed_text.
+
+    Args:
+        args: Parsed CLI args: optional doc_id.
+
+    Returns:
+        Exit code 0.
+    """
     s = get_settings()
     for d in load_corpus(s.corpus_dir):
         if args.doc_id and d.id != args.doc_id:
@@ -93,11 +140,27 @@ def cmd_chunks(args) -> int:
 
 
 def _bar(title: str) -> None:
+    """Print a section banner for `rc trace` output.
+
+    Args:
+        title: Banner text.
+    """
     print(f"\n{'=' * 78}\n{title}\n{'=' * 78}")
 
 
 def cmd_trace(args) -> int:
-    """Show every step of retrieval for ONE query: a learning tool."""
+    """`rc trace`: explain retrieval for one question, step by step (a learning tool).
+
+    Prints: keyword tokens, the meaning vector, dense ranking, sparse ranking, the fused ranking with each
+    chunk's position in both lists, and the inside of the winning chunk (embedded text, recomputed cosine,
+    shared keywords). See docs/user-journey.md for an annotated example.
+
+    Args:
+        args: Parsed CLI args: query, k.
+
+    Returns:
+        Exit code 0.
+    """
     from qdrant_client import models
 
     from . import sparse
@@ -126,6 +189,15 @@ def cmd_trace(args) -> int:
     store._check_ready()
 
     def run(using, query):
+        """Run a single-vector Qdrant query.
+
+        Args:
+            using: Named vector, "dense" or "bm25".
+            query: The query vector (list of floats or SparseVector).
+
+        Returns:
+            Scored points with payload.
+        """
         return store.client.query_points(name, query=query, using=using, limit=k, with_payload=True).points
 
     dense_pts = run(DENSE, qv)
@@ -133,6 +205,14 @@ def cmd_trace(args) -> int:
     fused = store.search(q, k=k, mode="hybrid")
 
     def label(p):
+        """Format a point as "DOC_ID/Section" for display.
+
+        Args:
+            p: A scored Qdrant point.
+
+        Returns:
+            The label string.
+        """
         return f"{p.payload['doc_id']}/{p.payload['section']}"
 
     _bar(f"STEP 4  Dense search: closest meaning (cosine similarity, 1.0 = identical)")
@@ -191,10 +271,24 @@ def cmd_trace(args) -> int:
 
 
 def cmd_doctor(args) -> int:
+    """`rc doctor`: check each part of the setup and print [ok] / [FAIL] per item, without stopping early.
+
+    Args:
+        args: Parsed CLI args (unused).
+
+    Returns:
+        0 if everything passed, 1 otherwise.
+    """
     s = get_settings()
     ok = True
 
     def check(name: str, fn) -> None:
+        """Run one check; print [ok] with its result or [FAIL] with the error, and record failures.
+
+        Args:
+            name: Label for the check.
+            fn: Zero-argument callable returning a short status string; may raise.
+        """
         nonlocal ok
         try:
             print(f"[ok]   {name}: {fn()}")
@@ -216,6 +310,16 @@ def cmd_doctor(args) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Parse arguments and dispatch to a `cmd_*` function.
+
+    Known errors (StoreError, EmbedderError, CorpusError, embedded-Qdrant lock) are printed as one line.
+
+    Args:
+        argv: Arguments without the program name; None means sys.argv[1:].
+
+    Returns:
+        Process exit code.
+    """
     p = argparse.ArgumentParser(prog="rc", description="Resilience Copilot")
     sub = p.add_subparsers(dest="cmd", required=True)
 

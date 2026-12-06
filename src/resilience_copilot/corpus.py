@@ -1,4 +1,18 @@
-"""Load markdown runbooks and postmortems with YAML frontmatter."""
+"""Load and validate the knowledge base: markdown files with YAML frontmatter.
+
+Each file in data/corpus/ starts with frontmatter such as:
+
+    ---
+    id: INC-2026-021
+    type: postmortem
+    title: Retry storm amplifies card-processor slowdown into full outage
+    services: [payments-api, card-processor]
+    ---
+
+Input:  a folder of .md files.
+Output: a list of Document objects (frontmatter fields + markdown body).
+Used by: chunking.py (via cli ingest), mcp_server.py (get_document, services).
+"""
 
 from __future__ import annotations
 
@@ -12,6 +26,20 @@ VALID_TYPES = {"runbook", "postmortem"}
 
 @dataclass
 class Document:
+    """One runbook or postmortem, as loaded from disk.
+
+    Attributes:
+        id: Unique document id, e.g. "INC-2026-021" or "RB-005".
+        type: "runbook" or "postmortem".
+        title: Human-readable title.
+        body: Markdown body (everything after the frontmatter).
+        path: File the document was read from.
+        services: Services the document is about.
+        severity: e.g. "SEV1" (postmortems) or "SEV1-SEV3" (runbooks), if given.
+        date: Incident date, or last-reviewed date for runbooks, as a string.
+        tags: Free-form keywords.
+        meta: The full frontmatter (e.g. `related`, `owner`), for fields not promoted above.
+    """
     id: str
     type: str  # "runbook" | "postmortem"
     title: str
@@ -25,10 +53,22 @@ class Document:
 
 
 class CorpusError(ValueError):
+    """Raised when a document is malformed or the corpus is empty/inconsistent. Message says which file and why."""
     pass
 
 
 def parse_document(path: Path) -> Document:
+    """Parse one markdown file into a Document.
+
+    Args:
+        path: Path to a .md file that starts with YAML frontmatter.
+
+    Returns:
+        The parsed Document.
+
+    Raises:
+        CorpusError: If frontmatter is missing, lacks id/type/title, or `type` is not runbook/postmortem.
+    """
     raw = path.read_text(encoding="utf-8")
     if not raw.startswith("---"):
         raise CorpusError(f"{path.name}: missing YAML frontmatter")
@@ -55,6 +95,17 @@ def parse_document(path: Path) -> Document:
 
 
 def load_corpus(corpus_dir: Path) -> list[Document]:
+    """Load every .md file under a folder (recursively) and check ids are unique.
+
+    Args:
+        corpus_dir: Root folder, normally data/corpus.
+
+    Returns:
+        Documents sorted by file path.
+
+    Raises:
+        CorpusError: If no files are found, a file is invalid, or two files share an id.
+    """
     paths = sorted(corpus_dir.rglob("*.md"))
     if not paths:
         raise CorpusError(f"No markdown files found under {corpus_dir}")

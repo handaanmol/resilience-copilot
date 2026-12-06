@@ -1322,6 +1322,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastembed" },
+    { name = "mcp" },
     { name = "pyyaml" },
     { name = "qdrant-client" },
 ]
@@ -1329,7 +1330,6 @@ dependencies = [
 [package.optional-dependencies]
 agents = [
     { name = "anthropic" },
-    { name = "mcp" },
 ]
 
 [package.dev-dependencies]
@@ -1341,7 +1341,7 @@ dev = [
 requires-dist = [
     { name = "anthropic", marker = "extra == 'agents'", specifier = ">=2.17,<3" },
     { name = "fastembed", specifier = ">=0.9,<1" },
-    { name = "mcp", marker = "extra == 'agents'", specifier = ">=2.3,<3" },
+    { name = "mcp", specifier = ">=2.3,<3" },
     { name = "pyyaml", specifier = ">=6" },
     { name = "qdrant-client", specifier = ">=1.20,<2" },
 ]

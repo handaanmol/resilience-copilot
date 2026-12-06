@@ -11,14 +11,14 @@ whether an agent is actually reliable.
 - **Local by default**: the vector database and the embedding model run on your laptop. The only external call is the Claude API (from milestone 3).
 - **Synthetic data**: all runbooks and postmortems describe a fictional company, *Acme Pay*. They are modelled on well-known public failure patterns, and none of them is a real incident.
 
-> **Status:** built in public, one milestone at a time. ✅ Milestone 1 (retrieval) is done. See the [roadmap](#roadmap).
+> **Status:** built in public, one milestone at a time. ✅ Milestone 1 (retrieval) and ✅ Milestone 2 (MCP server) are done. See the [roadmap](#roadmap).
 
 ---
 
 ## Contents
 - [How it works](#how-it-works)
 - [Components](#components)
-- [Quick start (macOS / Windows)](#quick-start)
+- [Quick start](#quick-start) · full guide: [docs/SETUP.md](docs/SETUP.md)
 - [Commands](#commands)
 - [Configuration](#configuration)
 - [Troubleshooting](#troubleshooting)
@@ -50,7 +50,20 @@ flowchart LR
     end
 ```
 
-Coming next: an **MCP server** exposes this search as tools, and a **multi-agent workflow** on Claude uses those tools to answer and cite.
+On top of this, a local **MCP server** (`rc-mcp`) exposes search as tools that any MCP client can call: Claude Code, Claude Desktop, MCP Inspector, and (next) our own agents.
+
+```mermaid
+flowchart LR
+    C[MCP client<br/>Claude Code / Inspector / agent] -- stdio JSON-RPC --> S[rc-mcp server]
+    S --> T1[search_knowledge_base]
+    S --> T2[get_document]
+    S --> T3[add_note]
+    S --> R1[resource kb://services]
+    S --> P1[prompt triage_incident]
+    T1 --> Q[(Qdrant)]
+    T2 --> F[data/corpus]
+    T3 --> N[data/notes/notes.jsonl]
+```
 
 ---
 
@@ -101,24 +114,47 @@ On-call questions are full of exact tokens like `x509`, `INC-2026-021`, `CrashLo
 ### 6. CLI: `cli.py`
 `rc doctor`, `rc ingest`, `rc search`, `rc compare`, `rc chunks`. See [Commands](#commands). Errors are one actionable sentence, never a stack trace. That matters more once an agent, not a human, is reading them.
 
-### 7. Tests: `tests/`
-Offline pytest suite: the hash embedder plus a temporary embedded Qdrant. It covers corpus validation, chunk sizes, exact-token search, hybrid retrieval, filters and failure modes (empty query, stop-word-only query).
+### 7. MCP server: `mcp_server.py`
+A local [Model Context Protocol](https://modelcontextprotocol.io) server built with the **MCP Python SDK 2.x** (`MCPServer`). It speaks **stdio**: the client starts `uv run rc-mcp` as a child process and they exchange JSON-RPC over stdin/stdout. No network port.
+
+| Kind | Name | What it does |
+|---|---|---|
+| Tool (read-only) | `search_knowledge_base(query, doc_type, service, k)` | Hybrid search; returns the best **sections** with doc ids |
+| Tool (read-only) | `get_document(doc_id)` | Full runbook or postmortem, split into sections, with related docs and notes |
+| Tool (writes) | `add_note(doc_id, note, author)` | Appends a note to `data/notes/notes.jsonl`; documents are never edited |
+| Resource | `kb://services` | Valid service names, for the `service` filter |
+| Prompt | `triage_incident(symptoms, service)` | Reusable "investigate this" template (a slash command in Claude Code) |
+
+**Design choices:**
+- **Typed, constrained inputs.** `query` is 3–500 characters, `k` is 1–10, `doc_id` must match `INC-YYYY-NNN` or `RB-NNN`, and `doc_type` is an enum. The schema the model sees already describes valid input, and bad input is rejected before our code runs.
+- **Tool annotations** (`read_only_hint`, `destructive_hint`, …) tell clients which tools only read and which write.
+- **Structured errors the model can recover from.** A failing tool returns `is_error: true` with JSON instead of a stack trace:
+  ```json
+  {"error_code": "NOT_FOUND", "message": "No document INC-2026-022.",
+   "hint": "Closest ids: INC-2026-042, INC-2026-027, INC-2026-021. Use search_knowledge_base to find ids."}
+  ```
+  The codes are `INVALID_INPUT`, `NOT_FOUND`, `INDEX_NOT_READY` (hint: run `rc ingest`) and `BACKEND_UNAVAILABLE`.
+- **Short-lived index access.** The embedded Qdrant folder is opened per call and closed right after, so `rc ingest` can run while the server is idle. The model is loaded once and cached.
+- **Nothing printed to stdout**, because stdout is the protocol channel.
+
+**Use it:**
+- MCP Inspector (web UI to click through tools): `npx @modelcontextprotocol/inspector uv run rc-mcp`
+- Claude Code: the repo ships `.mcp.json`; open Claude Code in the repo and approve the `resilience-copilot` server.
+- Claude Desktop and other setups: see [docs/SETUP.md](docs/SETUP.md#6-connect-an-mcp-client).
+
+### 8. Tests: `tests/`
+Offline pytest suite (21 tests): the hash embedder plus a temporary embedded Qdrant.
+- `test_retrieval.py`: corpus validation, chunk sizes, exact-token search, hybrid retrieval, filters, failure modes.
+- `test_mcp_server.py`: a real MCP `Client` connected to the server in-process. It checks the tool list and schemas, structured results, filters, and every error path (unknown service, too-short query, unknown doc id, bad id pattern, missing index), plus notes, the resource and the prompt, and that tool descriptions stay model-facing.
+- `test_docstrings.py`: every module, class and function has a docstring (the project's documentation rule, enforced).
 
 ---
 
 ## Quick start
 
-### Prerequisites
-| | macOS | Windows |
-|---|---|---|
-| **uv** (installs Python for you) | `curl -LsSf https://astral.sh/uv/install.sh \| sh` | `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 \| iex"` |
-| **git** | `xcode-select --install` | [git-scm.com](https://git-scm.com/download/win) |
-| Docker *(optional)* | Docker Desktop | Docker Desktop |
+**Full step-by-step setup for macOS and Windows, with prerequisites, verification and troubleshooting: [docs/SETUP.md](docs/SETUP.md).**
 
-You do **not** need to install Python yourself. `uv` reads `.python-version` and fetches Python 3.13.
-
-### Run it
-The commands are the same on macOS (Terminal) and Windows (PowerShell). `uv sync` creates `.venv` with Python 3.13 and all dependencies; `rc doctor` checks the setup; the first `rc ingest` downloads the embedding model (~67 MB).
+The short version, if you already have `git` and [`uv`](https://docs.astral.sh/uv/) (Python is installed for you by uv):
 
 ```bash
 git clone https://github.com/handaanmol/resilience-copilot.git
@@ -127,15 +163,7 @@ uv sync
 uv run rc doctor
 uv run rc ingest --recreate
 uv run rc search "card payments failing, processor returning 429"
-uv run rc compare "x509 handshake failure"
-uv run pytest
-```
-
-Expected output of `rc ingest`:
-```
--> 12 documents -> 77 chunks
-...
-Done: 77 chunks in ~5s
+uv run rc trace "x509 handshake failure"
 ```
 
 ---
@@ -148,6 +176,8 @@ Done: 77 chunks in ~5s
 | `uv run rc ingest [--recreate]` | Load → chunk → embed → upsert into Qdrant. `--recreate` rebuilds the collection |
 | `uv run rc search "q" [-k 5] [--mode hybrid\|dense\|sparse] [--type runbook\|postmortem] [--service NAME]` | Search, with snippets |
 | `uv run rc compare "q"` | Same query in dense, sparse and hybrid mode side by side; the easiest way to *see* why hybrid wins |
+| `uv run rc-mcp` | Start the MCP server on stdio (normally started *by* an MCP client, not by hand) |
+| `npx @modelcontextprotocol/inspector uv run rc-mcp` | Open MCP Inspector against the server: list and call tools, read the resource, run the prompt |
 | `uv run rc trace "q"` | **Learning tool:** every step for one query (tokens, vectors, dense/sparse rankings, RRF fusion, inside the winning chunk) |
 | `uv run rc chunks [DOC_ID]` | Show how documents were chunked, and the exact text that gets embedded |
 
@@ -191,17 +221,7 @@ uv run rc ingest --recreate
 
 ## Troubleshooting
 
-Run `uv run rc doctor` first. It names the failing piece.
-
-| Symptom | Cause and fix |
-|---|---|
-| `Collection 'resilience_kb' does not exist` | The index hasn't been built (or ingest failed). Run `uv run rc ingest --recreate` and read its output. |
-| `onnxruntime ... doesn't have a ... wheel for the current platform` | Python too new. The repo pins 3.13 via `.python-version`; make sure you didn't override it (`uv python pin 3.13`). |
-| `Could not load embedding model` | No access to Hugging Face (proxy or offline). Fix the network, or use `RC_EMBEDDER=hash` for a low-quality offline run. |
-| `another rc process ... is using the embedded Qdrant folder` | Embedded Qdrant allows one process. Close the other one, or use the Docker server. |
-| Windows: `uv` not found after install | Open a new PowerShell window so `PATH` refreshes. |
-| macOS: `ModuleNotFoundError: No module named 'resilience_copilot'` | Python 3.13 skips `.pth` files that macOS marks as hidden, so the editable install is ignored. Run `chflags nohidden .venv/lib/python3.13/site-packages/*.pth`, or rebuild: `rm -rf .venv && uv sync`. |
-| zsh: `unknown revision or path` / errors on `#` | zsh treats `#` in typed commands as text. Don't paste trailing comments, or run `setopt interactivecomments`. |
+Run `uv run rc doctor` first. It names the failing piece. Common issues and fixes for macOS and Windows: [docs/SETUP.md#9-troubleshooting](docs/SETUP.md#9-troubleshooting).
 
 ---
 
@@ -215,9 +235,11 @@ resilience-copilot/
 ├── pyproject.toml             # dependencies, `rc` entry point
 ├── .python-version            # 3.13
 ├── docker-compose.yml         # optional Qdrant server
+├── .mcp.json                  # registers the MCP server for Claude Code
 ├── data/corpus/
 │   ├── runbooks/              # RB-001 … RB-006
-│   └── postmortems/           # INC-2026-014 … INC-2026-042
+│   ├── postmortems/           # INC-2026-014 … INC-2026-042
+│   └── notes/notes.jsonl      # notes added via the add_note tool (created on first use)
 ├── src/resilience_copilot/
 │   ├── config.py              # settings from env vars
 │   ├── corpus.py              # load + validate markdown/frontmatter
@@ -225,10 +247,12 @@ resilience-copilot/
 │   ├── embeddings.py          # fastembed or offline hash embedder
 │   ├── sparse.py              # BM25 sparse vectors
 │   ├── store.py               # Qdrant: hybrid search, filters, clear errors
-│   └── cli.py                 # `rc` command
-├── tests/                     # offline pytest suite
+│   ├── cli.py                 # `rc` command
+│   └── mcp_server.py          # `rc-mcp`: MCP tools, resource, prompt, structured errors
+├── tests/                     # offline pytest suite (retrieval + MCP server)
 └── docs/
     ├── BRIEF.md               # goals and decision log
+    ├── SETUP.md               # install guide: prerequisites, macOS + Windows, troubleshooting
     └── user-journey.md        # one question, step by step, with real output
 ```
 
@@ -239,8 +263,8 @@ resilience-copilot/
 | # | Milestone | Status |
 |---|---|---|
 | 1 | Retrieval: corpus, chunking, local embeddings, Qdrant hybrid search, CLI | ✅ |
-| 2 | Local **MCP server** (`search_runbooks`, `get_incident`, `add_note`), MCP Inspector, `.mcp.json` | ⏳ next |
-| 3 | **Multi-agent workflow** on Claude: router, orchestrator-workers, evaluator-optimizer | |
+| 2 | Local **MCP server**: 3 tools, 1 resource, 1 prompt, structured errors, MCP Inspector, `.mcp.json` | ✅ |
+| 3 | **Multi-agent workflow** on Claude: router, orchestrator-workers, evaluator-optimizer | ⏳ next |
 | 4 | **Reliability**: structured output, prompt caching, context management, retries/timeouts, **chaos tests** | |
 | 5 | **Evals**: golden question set, before/after a prompt change | |
 | 6 | **Claude Code** config: CLAUDE.md, subagent, hook, `.mcp.json` | |
