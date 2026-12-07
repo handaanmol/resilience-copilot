@@ -209,7 +209,20 @@ The audit log (`trace.json`) showed three causes:
 2. **A truncated analyst reply.** It hit its 2,500-token output limit, returned invalid JSON, and had to run twice.
 3. **A conflict between the two review checks.** RB-001 says *"for config changes use RB-006"*. The code check rejected the citation because RB-006 hadn't been fetched; the reviewer then demanded it back. That made 3 writer rounds, and the answer still wasn't approved.
 
-Fixes: cache only the multi-turn retriever loop; raise output limits; allow citing documents that a retrieved document names. Results of the re-run: `bench/results/optimized-v2.json`.
+Fixes: cache only the multi-turn retriever loop; raise output limits; allow citing documents that a retrieved document names. **Re-run (v2):**
+
+| Metric (3 questions) | baseline | optimized v2 | Change |
+|---|---|---|---|
+| Claude calls | 35 | 26 | **-26%** |
+| Uncached input tokens | 129,555 | 26,060 | **-80%** |
+| Cache-read tokens | 0 | 30,702 | |
+| Output tokens | 16,336 | 11,476 | -30% |
+| Cost (USD) | $0.1534 | $0.1224 | **-20%** |
+| Wall time (s) | 78.2 | 62.4 | **-20%** |
+| MCP get_document calls | 16 | 9 | -44% |
+| Approved on first draft | 3/3 | 3/3 | |
+
+The lesson: an optimisation is a hypothesis until it's measured. Raw data is in `bench/results/`.
 
 ### 10. Checkpoints and audit log: `agents/runs.py`
 Every `rc ask` creates a run folder, `.data/runs/<run_id>/`:
