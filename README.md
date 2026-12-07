@@ -189,12 +189,27 @@ uv run rc bench --compare bench/results/baseline.json bench/results/optimized.js
 
 | Switch (env var, default on) | What it does | Why |
 |---|---|---|
-| `RC_CACHE` | **Prompt caching**: top-level `cache_control` (automatic breakpoint) on every call | agent loops re-send the same growing prefix every turn; cached reads cost 0.05–0.1× |
+| `RC_CACHE` | **Prompt caching** (automatic breakpoint) on **multi-turn retriever loops only** | loops re-send the same growing prefix; cached reads cost 0.05–0.1×. One-shot calls are *not* cached: a write costs 1.25× and is only worth it if read back |
 | `RC_TRIM` | Retrievers see **document previews** (headings + 280 chars), not full text; the analyst still reads full documents | a retriever only decides *which* sections matter; full text bloated its context ~4× per question |
 | `RC_DOC_CACHE` | **Shared documents**: each document fetched over MCP once per question, even when parallel agents ask at the same moment | 3 retrievers fetched the same 3 docs: 7 calls for 3 documents |
 | `RC_PLANNER=v2` | Orchestrator plans **distinct, short** angles (symptom / cause / fix), 1 for narrow questions | v1 produced overlapping 30-word angles, so the retrievers duplicated work |
 
-Before/after results: see `bench/results/` *(table added after the first measured run)*.
+**What the first measurement showed:** the "optimized" run was **33% more expensive and 35% slower** than the baseline.
+
+| Metric (3 questions) | baseline | optimized v1 | Change |
+|---|---|---|---|
+| Claude calls | 35 | 30 | -14% |
+| Cost (USD) | $0.1534 | $0.2033 | **+33%** |
+| Wall time (s) | 78.2 | 105.4 | **+35%** |
+| MCP get_document calls | 16 | 7 | -56% |
+| Approved answers | 3/3 | 2/3 | |
+
+The audit log (`trace.json`) showed three causes:
+1. **Caching one-shot calls.** The analyst, writer and reviewer wrote ~16k tokens to the cache that were never read: a pure 25% surcharge.
+2. **A truncated analyst reply.** It hit its 2,500-token output limit, returned invalid JSON, and had to run twice.
+3. **A conflict between the two review checks.** RB-001 says *"for config changes use RB-006"*. The code check rejected the citation because RB-006 hadn't been fetched; the reviewer then demanded it back. That made 3 writer rounds, and the answer still wasn't approved.
+
+Fixes: cache only the multi-turn retriever loop; raise output limits; allow citing documents that a retrieved document names. Results of the re-run: `bench/results/optimized-v2.json`.
 
 ### 10. Checkpoints and audit log: `agents/runs.py`
 Every `rc ask` creates a run folder, `.data/runs/<run_id>/`:

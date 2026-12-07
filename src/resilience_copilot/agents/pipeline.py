@@ -26,7 +26,8 @@ from dataclasses import dataclass, field
 
 from .llm import LLM, AgentError, Tracer
 from .mcp_tools import Toolbox
-from .roles import Draft, Evidence, Findings, Plan, Review, Route, _doc_text, analyse, plan, retrieve, review, route, write
+from .roles import (Draft, Evidence, Findings, Plan, Review, Route, _doc_text, analyse, plan, referenced_ids, retrieve,
+                    review, route, write)
 from .runs import Run
 
 MAX_DOCS = 5
@@ -175,7 +176,8 @@ async def _pipeline(llm: LLM, toolbox: Toolbox, run: Run, result: Result) -> Non
         docs = await run.stage("documents", list[dict], lambda: _fetch(toolbox, [r.doc_id]))
         if docs:
             result.documents = [r.doc_id]
-            await _write_and_review(llm, run, question, "lookup", _doc_text(docs[0]), {r.doc_id}, result)
+            await _write_and_review(llm, run, question, "lookup", _doc_text(docs[0]),
+                                    {r.doc_id} | referenced_ids(docs), result)
             return
         if toolbox.unavailable:
             result.answer = KB_DOWN_REPLY.format(reason=toolbox.unavailable, run_id=run.id)
@@ -215,7 +217,8 @@ async def _pipeline(llm: LLM, toolbox: Toolbox, run: Run, result: Result) -> Non
                                lambda: analyse(llm, question, docs, [pp for ev in evidence for pp in ev.passages]))
     llm.tracer.event("analyst" if "findings" not in run.reused else "pipeline",
                      "findings loaded from checkpoint" if "findings" in run.reused else "findings ready")
-    await _write_and_review(llm, run, question, label, findings.model_dump_json(indent=1), set(result.documents), result)
+    allowed = set(result.documents) | referenced_ids(docs)  # retrieved docs + ids they explicitly point to
+    await _write_and_review(llm, run, question, label, findings.model_dump_json(indent=1), allowed, result)
     if result.warnings:
         result.answer += "\n\n> ⚠️ Partial answer: " + "; ".join(result.warnings)
 

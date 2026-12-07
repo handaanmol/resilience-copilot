@@ -1,0 +1,95 @@
+{
+  "label": "optimized-v2",
+  "features": {
+    "cache": true,
+    "trim": true,
+    "doc_cache": true,
+    "planner": "v2"
+  },
+  "questions": [
+    {
+      "question": "payments slow after the provider started struggling",
+      "route": "triage",
+      "seconds": 34.5,
+      "calls": 16,
+      "input_tokens": 13083,
+      "output_tokens": 7354,
+      "cache_write": 17631,
+      "cache_read": 28942,
+      "cost_usd": 0.06648,
+      "get_document_mcp_calls": 5,
+      "documents": [
+        "INC-2026-021",
+        "RB-005",
+        "RB-001",
+        "INC-2026-033",
+        "RB-002"
+      ],
+      "cited_ids": [
+        "INC-2026-021",
+        "INC-2026-033",
+        "RB-001",
+        "RB-002",
+        "RB-005",
+        "RB-006"
+      ],
+      "approved": true,
+      "rounds": 1
+    },
+    {
+      "question": "have we ever had an outage caused by an expired certificate?",
+      "route": "history",
+      "seconds": 22.5,
+      "calls": 7,
+      "input_tokens": 9751,
+      "output_tokens": 3623,
+      "cache_write": 5425,
+      "cache_read": 1760,
+      "cost_usd": 0.04617,
+      "get_document_mcp_calls": 3,
+      "documents": [
+        "INC-2026-014",
+        "RB-003",
+        "RB-001"
+      ],
+      "cited_ids": [
+        "INC-2026-014",
+        "RB-001",
+        "RB-003"
+      ],
+      "approved": true,
+      "rounds": 1
+    },
+    {
+      "question": "what does RB-002 say about checking clients after a failover?",
+      "route": "lookup",
+      "seconds": 5.4,
+      "calls": 3,
+      "input_tokens": 3226,
+      "output_tokens": 499,
+      "cache_write": 0,
+      "cache_read": 0,
+      "cost_usd": 0.00975,
+      "get_document_mcp_calls": 1,
+      "documents": [
+        "RB-002"
+      ],
+      "cited_ids": [
+        "INC-2026-033",
+        "RB-002"
+      ],
+      "approved": true,
+      "rounds": 1
+    }
+  ],
+  "totals": {
+    "calls": 26,
+    "input_tokens": 26060,
+    "output_tokens": 11476,
+    "cache_write": 23056,
+    "cache_read": 30702,
+    "cost_usd": 0.1224,
+    "seconds": 62.4,
+    "get_document_mcp_calls": 9
+  }
+}

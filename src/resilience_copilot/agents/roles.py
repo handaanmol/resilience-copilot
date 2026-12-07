@@ -212,7 +212,7 @@ async def retrieve(llm: LLM, toolbox: Toolbox, question: str, angle: str, index:
             messages[-1]["content"] = _with_note(messages[-1]["content"],
                                                  "Final turn: call submit_evidence now with what you have.")
         msg = await llm.create(agent=name, model=HAIKU, system=RETRIEVER_SYSTEM, messages=messages,
-                               tools=tools, max_tokens=1500)
+                               tools=tools, max_tokens=1500, cache=True)  # multi-turn loop: prefix is re-sent
         messages.append({"role": "assistant", "content": assistant_content(msg)})
         uses = [b for b in msg.content if b.type == "tool_use"]
         if not uses:
@@ -306,7 +306,7 @@ async def analyse(llm: LLM, question: str, documents: list[dict], passages: list
             + "\n".join(f"- {p.doc_id} / {p.section}: {p.why}" for p in passages)
             + "\n\nDocuments:\n" + "\n\n".join(_doc_text(d) for d in documents))
     f = await llm.structured(agent="analyst", model=SONNET, system=ANALYST_SYSTEM, user=user,
-                             schema=Findings, tool_name="submit_findings", max_tokens=2500)
+                             schema=Findings, tool_name="submit_findings", max_tokens=6000)  # 2500 truncated JSON
     llm.tracer.event("analyst", f"{len(f.similar_incidents)} incidents, {len(f.steps)} steps, confidence {f.confidence}")
     return f
 
@@ -355,7 +355,7 @@ async def write(llm: LLM, question: str, label: str, material: str, feedback: li
     if feedback:
         user += "\n\nYour previous draft was rejected. Fix ALL of these issues:\n" + "\n".join(f"- {i}" for i in feedback)
     d = await llm.structured(agent="writer", model=SONNET, system=WRITER_SYSTEM, user=user,
-                             schema=Draft, tool_name="submit_draft", max_tokens=1500)
+                             schema=Draft, tool_name="submit_draft", max_tokens=3000)
     found = sorted(set(DOC_ID_RE.findall(d.answer_markdown)))
     d.cited_ids = sorted(set(d.cited_ids) | set(found))
     llm.tracer.event("writer", f"draft cites {d.cited_ids}{' (revision)' if feedback else ''}")
@@ -368,6 +368,21 @@ You check an on-call answer against its source material before it reaches an eng
 Reject if: a claim or step is not supported by the material; a command/flag/number differs from the material;
 a required section is missing; it ignores the question; or a citation points to the wrong document.
 Do not reject for style. Each issue must say exactly what to change. Call submit_review."""
+
+
+def referenced_ids(documents: list[dict]) -> set[str]:
+    """Ids that retrieved documents mention by name (e.g. RB-001 says "For config changes use RB-006").
+
+    Citing such an id is grounded: the retrieved text itself points to it. Without this, the code check
+    rejected [RB-006] while the reviewer demanded it, and the writer looped (measured in a bench run).
+
+    Args:
+        documents: get_document results.
+
+    Returns:
+        All INC-/RB- ids appearing in the documents' section text.
+    """
+    return {m for d in documents for s in d.get("sections", []) for m in DOC_ID_RE.findall(s["text"])}
 
 
 def check_citations(draft: Draft, allowed_ids: set[str]) -> list[str]:

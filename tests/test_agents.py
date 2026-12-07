@@ -322,19 +322,22 @@ def test_strict_schema_is_self_contained_and_closed():
 
 
 def test_caching_flag_controls_cache_control(mcp_server):
-    """With caching on, every request carries top-level cache_control; with it off, none do."""
+    """With caching on, only multi-turn retriever calls carry cache_control; with it off, none do."""
     from resilience_copilot.agents.llm import Features
 
     for on in (True, False):
-        fake = FakeClient({"ROUTER": lambda kw: tool("submit_route", {"label": "out_of_scope", "reason": "x"})})
+        fake = FakeClient({"ROUTER": ROUTE_TRIAGE, "ORCHESTRATOR": PLAN_2, "RETRIEVER": retriever,
+                           "ANALYST": FINDINGS, "WRITER": lambda kw: tool("submit_draft", GOOD_DRAFT), "REVIEWER": APPROVE})
 
         async def go():
             """Answer with explicit features."""
             async with Toolbox(mcp_server) as tb:
-                return await answer("poem", LLM(client=fake, features=Features(cache=on)), tb)
+                return await answer("payments slow", LLM(client=fake, features=Features(cache=on)), tb)
 
         asyncio.run(go())
-        assert ("cache_control" in fake.requests[0][1]) is on
+        cached = {r for r, kw in fake.requests if "cache_control" in kw}
+        # only the multi-turn retriever loop is cached; one-shot calls would just pay the 1.25x write surcharge
+        assert cached == ({"RETRIEVER"} if on else set())
 
 
 def test_cost_includes_cache_reads_and_writes():
@@ -345,7 +348,8 @@ def test_cost_includes_cache_reads_and_writes():
                                                 Usage(input_tokens=1000, output_tokens=0,
                                                       cache_creation_input_tokens=1000, cache_read_input_tokens=10000))})
     llm = LLM(client=fake, features=Features())
-    asyncio.run(llm.create(agent="writer", model="claude-sonnet-5-5", system="ROLE: WRITER", messages=[{"role": "user", "content": "x"}]))
+    asyncio.run(llm.create(agent="writer", model="claude-sonnet-5-5", system="ROLE: WRITER",
+                           messages=[{"role": "user", "content": "x"}], cache=True))
     c = llm.tracer.calls[0]
     assert (c.cache_write, c.cache_read) == (1000, 10000)
     assert abs(c.cost_usd - (1000 * 2 + 1000 * 2 * 1.25 + 10000 * 2 * 0.05) / 1e6) < 1e-12
@@ -376,3 +380,13 @@ def test_shared_documents_and_trimming(mcp_server):
     assert sum(1 for n, a, _ in tb.calls if n == "get_document" and a["doc_id"] == "INC-2026-021") == 1
     assert tb.doc_cache_hits >= 1
     assert all('"preview"' in s and "previews only" in s for s in seen)
+
+
+def test_citation_of_document_named_by_retrieved_doc_is_allowed(mcp_server):
+    """RB-001 says 'For config changes use RB-006': citing RB-006 passes the code check even if RB-006 wasn't fetched."""
+    draft = {"answer_markdown": "Roll back config [RB-006] as RB-001 says [RB-001]; seen in [INC-2026-021] [RB-005].",
+             "cited_ids": ["RB-006", "RB-001", "INC-2026-021", "RB-005"]}
+    fake = FakeClient({"ROUTER": ROUTE_TRIAGE, "ORCHESTRATOR": PLAN_2, "RETRIEVER": retriever, "ANALYST": FINDINGS,
+                       "WRITER": lambda kw: tool("submit_draft", draft), "REVIEWER": APPROVE})
+    res, _ = run(fake, mcp_server, "payments slow")
+    assert res.approved and res.rounds == 1 and "RB-006" in res.cited_ids

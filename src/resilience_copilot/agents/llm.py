@@ -202,7 +202,7 @@ class LLM:
 
     async def create(self, *, agent: str, model: str, system: str, messages: list[dict],
                      tools: list[dict] | None = None, tool_choice: dict | None = None,
-                     output_config: dict | None = None, max_tokens: int = 2048) -> Any:
+                     output_config: dict | None = None, max_tokens: int = 2048, cache: bool = False) -> Any:
         """Call Claude once and record tokens, latency and cost.
 
         Args:
@@ -213,6 +213,9 @@ class LLM:
             tools: Tool definitions (name, description, input_schema), if any.
             tool_choice: Optional tool choice. Avoid type "tool"/"any": some models reject it (400).
             output_config: e.g. {"format": {"type": "json_schema", "schema": {...}}} for structured output.
+            cache: Request prompt caching for this call. Only worth it when the same prefix will be sent again
+                (multi-turn agent loops): a cache write costs 1.25x and pays off only if read back. One-shot calls
+                that set this would just pay the surcharge (measured: bench/results/optimized.json).
             max_tokens: Output token limit.
 
         Returns:
@@ -228,7 +231,7 @@ class LLM:
             kwargs["tool_choice"] = tool_choice
         if output_config:
             kwargs["output_config"] = output_config
-        if self.features.cache:
+        if self.features.cache and cache:
             # Automatic caching: the breakpoint moves to the last cacheable block, so each turn of an agent loop
             # reuses the previous turn's prefix. Prompts under 512 tokens are simply not cached (no error).
             kwargs["cache_control"] = {"type": "ephemeral"}
