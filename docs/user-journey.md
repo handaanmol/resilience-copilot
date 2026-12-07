@@ -208,7 +208,7 @@ test questions (milestone 5), try a change, and measure again. Candidates:
 
 ## Try it yourself
 
-See [SETUP.md](SETUP.md#6-connect-an-mcp-client) for MCP Inspector and Claude Code.
+See [SETUP.md](SETUP.md#7-connect-an-mcp-client) for MCP Inspector and Claude Code.
 
 ```bash
 uv run rc trace "x509 handshake failure"
@@ -317,7 +317,91 @@ decide whether the agent recovers or goes in circles.
 
 ---
 
+## Layer 3: the same question, answered by a team of agents
+
+```bash
+uv run rc ask "payments slow after the provider started struggling" --trace
+```
+
+Now nobody reads search results by hand. Six small agents, each with one job, answer like a senior on-call engineer.
+This is a **real run** (claude-haiku-5-5 and claude-sonnet-5-5, Dec 2026). Long query strings are shortened here:
+
+```
+router        triage: User reports payments are slow now during a provider outage...
+orchestrator  3 angles: ['Payment API elevated latency and timeouts caused by upstream payment provider degradation...',
+                         'Resilience mechanisms for degraded payment provider: circuit breaker, retry/backoff...',
+                         'Mitigation and recovery runbook for provider degradation: failover to secondary provider...']
+retriever[1]  -> search_knowledge_base({"query": "payments-api elevated p99 latency timeouts upstream payment provider"...})
+retriever[1]  -> search_knowledge_base({"query": "payment provider 5xx timeout errors card-processor latency spike"...})
+retriever[2]  -> search_knowledge_base({"query": "payment provider degraded circuit breaker retry backoff timeout"...})
+retriever[2]  -> search_knowledge_base({"query": "connection pool exhaustion thread pool queue backlog payment provider"...})
+retriever[3]  -> search_knowledge_base({"query": "payments slow provider degradation failover to secondary provider"...})
+retriever[3]  -> search_knowledge_base({"query": "provider slowdown latency postmortem payments", "doc_type": "postmortem"})
+retriever[1]  -> get_document INC-2026-021, RB-001, RB-005
+retriever[2]  -> get_document RB-005, INC-2026-021, RB-001
+retriever[3]  -> get_document RB-005, INC-2026-021
+retriever[1]  submitted 6 passages from ['INC-2026-021', 'RB-001', 'RB-005']
+retriever[3]  submitted 6 passages from ['INC-2026-021', 'RB-001', 'RB-005']
+retriever[2]  submitted 5 passages from ['INC-2026-021', 'INC-2026-033', 'RB-001', 'RB-005']
+pipeline      documents for analysis: ['RB-005', 'INC-2026-021', 'RB-001', 'INC-2026-033', 'RB-002']
+analyst       2 incidents, 10 steps, confidence high
+writer        draft cites ['INC-2026-021', 'INC-2026-033', 'RB-001', 'RB-002', 'RB-005']
+reviewer      approved
+```
+
+**The answer (shortened):**
+> **Have we seen this before?** Yes, [INC-2026-021]: card-processor p99 went from 300 ms to 4 s, then it returned 429s; stacked retries
+> (3×3×3 = 27 calls per action) turned it into a 68-minute outage. Partial match only, [INC-2026-033] (ledger-db failover),
+> relevant only if the slowness is the DB pool rather than the processor.
+>
+> **What to do now:** 1. Open the dependency dashboard; continue if card-processor p99 > 1 s or 429s [RB-001] … 4. If retries
+> exceed 10% of requests, set `payments.retries.enabled=false` [RB-001][RB-005] … 7. If the breaker is flapping, set
+> `payments.breaker.open_seconds=120` [RB-005] … 8. SEV1 only: `payments.processor.primary=backup` [RB-005] …
+>
+> **Check first:** processor p99 / 429s; breaker open or flapping; retries over budget; deploys in the last 60 minutes …
+>
+> **Gaps:** the documents don't say who approves the failover, how to contact the provider, or how to check for duplicate charges.
+
+Compare with Journey 2 (search only): the right incident is now **first**, the Kafka "slow consumer" noise is **gone**, and the
+circuit-breaker runbook RB-005 is the backbone of the fix. Where the runbooks are silent, the answer says so (*"no command
+or flag is documented for this"*) instead of inventing one.
+
+**What it cost** (`--trace`, real numbers):
+
+| Agent | Model | Calls | Cost | Time |
+|---|---|---|---|---|
+| Router | Haiku | 1 | $0.0001 | 1.1 s |
+| Orchestrator | Sonnet | 1 | $0.004 | 3.2 s |
+| 3 retrievers (parallel) | Haiku | 10 | $0.007 | ~9 s |
+| Analyst | Sonnet | 1 | $0.029 | 11.7 s |
+| Writer | Sonnet | 1 | $0.017 | 7.0 s |
+| Reviewer | Sonnet | 1 | $0.012 | 5.0 s |
+| **Total** | | **16** | **~$0.07** | **36 s** |
+
+**What the trace exposes (fixed and measured in milestone 4):**
+- **Duplicate work:** the three angles overlapped, so all three retrievers fetched the same three documents (7 `get_document` calls for 3 documents).
+- **Growing context:** a retriever's input grew from ~1.8k to ~7.4k tokens over its turns, because full documents are re-sent each turn.
+  That's the job for prompt caching and context management.
+- **Sonnet is ~90% of the cost**, and the analyst is the slowest step. Haiku retrievers cost almost nothing.
+
+What each line means, and which earlier problem it fixes:
+
+| Step | Agent (model) | What happens | Fixes |
+|---|---|---|---|
+| 1 | **Router** (Haiku, cheap) | Classifies the question: *triage*, *history*, *lookup* or *out of scope*. A poem request stops here: 1 call, no tools. | wasted cost on irrelevant questions |
+| 2 | **Orchestrator** (Sonnet) | Splits the question into independent angles, **in system words**: "provider struggling" becomes "card-processor retry storm". | Journey 2: keyword search matched "slow" to Kafka |
+| 3 | **Retrievers** (Haiku, in parallel) | Each runs its own loop of MCP tool calls: search, read, search again by `doc_type`, open documents. Errors come back with hints they can follow. | single-shot search quality |
+| 4 | **Pipeline** (code) | Collects the documents the retrievers agreed on, and **follows `related` links** of postmortems: RB-001 arrives this way. | Layer 2: one postmortem crowding out the runbooks |
+| 5 | **Analyst** (Sonnet) | Turns documents into typed findings: similar incidents, runbook steps (with doc + section), first checks, gaps, confidence. | free-text hand-offs that drift |
+| 6 | **Writer** (Sonnet) | Writes the 3-part answer: *Have we seen this before?* / *What to do now* / *Check first*, citing `[INC-…]` and `[RB-…]`. | — |
+| 7 | **Reviewer** (code, then Sonnet) | A code check rejects any cited id that wasn't retrieved. Then Sonnet checks every claim and command against the material. Rejections go back to the writer with specific fixes (max 2 rounds). | confident-sounding invented answers |
+
+**Takeaway:** each agent is simple; the reliability comes from the **structure**. That means cheap models on cheap jobs, typed
+hand-offs, tools with good errors, links followed by code, and a reviewer that can't be talked out of a missing citation.
+
+---
+
 ## What's next
 
-- **Milestone 3:** **agents** use these tools. A retriever rewrites the question ("provider" -> "card-processor") and searches,
-  an analyst follows links between incidents and runbooks, a writer drafts the answer with citations, and a reviewer checks it.
+- **Milestone 4, reliability:** JSON-schema output, prompt caching for the big system prompts, context management for long
+  sessions, timeouts and retries, and **chaos tests**: MCP server down, empty results, bad tool input, slow model.

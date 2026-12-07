@@ -181,3 +181,18 @@ def test_tool_descriptions_are_model_facing():
     for tool in asyncio.run(go()).tools:
         assert tool.description and len(tool.description) < 400, tool.name
         assert "Args:" not in tool.description and "Raises:" not in tool.description, tool.name
+
+
+def test_parallel_searches_all_succeed():
+    """Five concurrent searches (as parallel agents do) all succeed: store access is serialised by a lock."""
+    from resilience_copilot.mcp_server import mcp
+
+    async def go():
+        """Fire five searches at once over one client session."""
+        async with Client(mcp) as client:
+            queries = ["retry storm", "certificate expired", "database failover", "consumer lag", "config rollback"]
+            return await asyncio.gather(*[client.call_tool("search_knowledge_base", {"query": q, "k": 2})
+                                          for q in queries])
+
+    results = asyncio.run(go())
+    assert all(not r.is_error for r in results), [r.content[0].text[:120] for r in results if r.is_error]

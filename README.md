@@ -8,10 +8,10 @@ evals and Claude Code configuration) and then broken on purpose with chaos tests
 whether an agent is actually reliable.
 
 - Runs on **macOS and Windows** (Linux too). One package manager: [`uv`](https://docs.astral.sh/uv/).
-- **Local by default**: the vector database and the embedding model run on your laptop. The only external call is the Claude API (from milestone 3).
+- **Local by default**: the vector database and the embedding model run on your laptop. The only external call is the Claude API (used by the agents; you bring your own key).
 - **Synthetic data**: all runbooks and postmortems describe a fictional company, *Acme Pay*. They are modelled on well-known public failure patterns, and none of them is a real incident.
 
-> **Status:** built in public, one milestone at a time. ✅ Milestone 1 (retrieval) and ✅ Milestone 2 (MCP server) are done. See the [roadmap](#roadmap).
+> **Status:** built in public, one milestone at a time. ✅ Milestone 1 (retrieval), ✅ 2 (MCP server) and ✅ 3 (multi-agent workflow) are done. See the [roadmap](#roadmap).
 
 ---
 
@@ -140,12 +140,49 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server built w
 **Use it:**
 - MCP Inspector (web UI to click through tools): `npx @modelcontextprotocol/inspector uv run rc-mcp`
 - Claude Code: the repo ships `.mcp.json`; open Claude Code in the repo and approve the `resilience-copilot` server.
-- Claude Desktop and other setups: see [docs/SETUP.md](docs/SETUP.md#6-connect-an-mcp-client).
+- Claude Desktop and other setups: see [docs/SETUP.md](docs/SETUP.md#7-connect-an-mcp-client).
 
-### 8. Tests: `tests/`
-Offline pytest suite (21 tests): the hash embedder plus a temporary embedded Qdrant.
+### 8. Multi-agent workflow: `agents/`
+`uv run rc ask "question" --trace` answers like a senior on-call engineer, in three parts: *have we seen this before*, *what to do now*, *check first*. Every claim cites an `INC-`/`RB-` id. The agents reach the knowledge base **only through the MCP server**, the same interface Claude Code uses.
+
+```mermaid
+flowchart TB
+    Q[Question] --> R{Router<br/>Haiku}
+    R -- out_of_scope --> X[Polite refusal<br/>no tools]
+    R -- lookup --> L[get_document] --> W
+    R -- triage / history --> O[Orchestrator<br/>Sonnet: 1-3 angles]
+    O --> R1[Retriever 1<br/>Haiku + MCP tools]
+    O --> R2[Retriever 2]
+    O --> R3[Retriever 3]
+    R1 & R2 & R3 --> D[Fetch docs<br/>+ follow related links]
+    D --> A[Analyst<br/>Sonnet: findings JSON]
+    A --> W[Writer<br/>Sonnet]
+    W --> V{Reviewer<br/>citation check + Sonnet}
+    V -- issues, max 2 rounds --> W
+    V -- approved --> F[Answer + sources + cost]
+```
+
+| Pattern | Where | Use it when | Avoid when |
+|---|---|---|---|
+| **Routing** | Router (Haiku) | inputs differ in kind and need different handling, or none | every input needs the same treatment |
+| **Orchestrator-workers** | Orchestrator, then retrievers, analyst, writer | subtasks depend on the question and can't be fixed in advance | the steps are fixed (a plain chain is cheaper) |
+| **Parallelization** | Retrievers run concurrently | subtasks are independent; saves time and adds coverage | steps depend on each other |
+| **Evaluator-optimizer** | Writer and reviewer | there's a clear quality bar and revising helps | quality can't be checked objectively |
+
+**Details that matter:**
+- **Model per job:** Haiku for cheap, fast routing and retrieval; Sonnet for planning, analysis, writing and review.
+- **Typed hand-offs:** each agent returns a Pydantic model via **structured outputs** (`output_config.format` with a JSON schema), then Pydantic validation. Invalid output is sent back once with the error so Claude can correct it. (Forced tool calls were the first approach; Sonnet 5.5 rejects `tool_choice` type `tool`, so they're gone.)
+- **The retriever is an agentic loop:** Claude chooses MCP tool calls (search, get_document), reads results and structured errors, and stops by calling `submit_evidence`. It's capped at 6 turns.
+- **Grounding:** a code check rejects any cited id that wasn't retrieved, before the Sonnet reviewer runs (free, and can't be argued with). If it's still not approved after 2 revisions, the answer is flagged.
+- **Following links** (`related`) brings in the runbook that search ranked low.
+- **Least privilege:** retrievers get read-only tools; nothing in the pipeline calls `add_note`.
+- **Costs are visible:** every run prints tokens and estimated cost; `--trace` shows each agent's calls.
+
+### 9. Tests: `tests/`
+Offline pytest suite (29 tests, no API key needed): the hash embedder plus a temporary embedded Qdrant.
 - `test_retrieval.py`: corpus validation, chunk sizes, exact-token search, hybrid retrieval, filters, failure modes.
 - `test_mcp_server.py`: a real MCP `Client` connected to the server in-process. It checks the tool list and schemas, structured results, filters, and every error path (unknown service, too-short query, unknown doc id, bad id pattern, missing index), plus notes, the resource and the prompt, and that tool descriptions stay model-facing.
+- `test_agents.py`: the whole agent workflow with a **scripted fake Claude** and the real MCP server. It covers routing (out of scope = 1 call, 0 tools), the full triage path with parallel retrievers, the review loop rejecting an invented citation, the lookup short path, recovery from a tool error, invalid structured output, and API failure as one clear error.
 - `test_docstrings.py`: every module, class and function has a docstring (the project's documentation rule, enforced).
 
 ---
@@ -164,7 +201,9 @@ uv run rc doctor
 uv run rc ingest --recreate
 uv run rc search "card payments failing, processor returning 429"
 uv run rc trace "x509 handshake failure"
+uv run rc ask "payments slow, card processor returning 429" --trace
 ```
+`rc ask` needs a Claude API key: see [docs/SETUP.md](docs/SETUP.md#5-claude-api-key-for-the-agents).
 
 ---
 
@@ -176,6 +215,7 @@ uv run rc trace "x509 handshake failure"
 | `uv run rc ingest [--recreate]` | Load → chunk → embed → upsert into Qdrant. `--recreate` rebuilds the collection |
 | `uv run rc search "q" [-k 5] [--mode hybrid\|dense\|sparse] [--type runbook\|postmortem] [--service NAME]` | Search, with snippets |
 | `uv run rc compare "q"` | Same query in dense, sparse and hybrid mode side by side; the easiest way to *see* why hybrid wins |
+| `uv run rc ask "q" [--trace]` | **Answer with the Claude agents** (needs `ANTHROPIC_API_KEY`); `--trace` shows agents, tool calls, tokens, cost |
 | `uv run rc-mcp` | Start the MCP server on stdio (normally started *by* an MCP client, not by hand) |
 | `npx @modelcontextprotocol/inspector uv run rc-mcp` | Open MCP Inspector against the server: list and call tools, read the resource, run the prompt |
 | `uv run rc trace "q"` | **Learning tool:** every step for one query (tokens, vectors, dense/sparse rankings, RRF fusion, inside the winning chunk) |
@@ -221,7 +261,7 @@ uv run rc ingest --recreate
 
 ## Troubleshooting
 
-Run `uv run rc doctor` first. It names the failing piece. Common issues and fixes for macOS and Windows: [docs/SETUP.md#9-troubleshooting](docs/SETUP.md#9-troubleshooting).
+Run `uv run rc doctor` first. It names the failing piece. Common issues and fixes for macOS and Windows: [docs/SETUP.md#11-troubleshooting](docs/SETUP.md#11-troubleshooting).
 
 ---
 
@@ -248,7 +288,12 @@ resilience-copilot/
 │   ├── sparse.py              # BM25 sparse vectors
 │   ├── store.py               # Qdrant: hybrid search, filters, clear errors
 │   ├── cli.py                 # `rc` command
-│   └── mcp_server.py          # `rc-mcp`: MCP tools, resource, prompt, structured errors
+│   ├── mcp_server.py          # `rc-mcp`: MCP tools, resource, prompt, structured errors
+│   └── agents/
+│       ├── llm.py             # Claude client: models, prices, tracing, typed outputs
+│       ├── mcp_tools.py       # MCP client: exposes rc-mcp tools to Claude
+│       ├── roles.py           # router, orchestrator, retriever, analyst, writer, reviewer
+│       └── pipeline.py        # wires them: answer(question)
 ├── tests/                     # offline pytest suite (retrieval + MCP server)
 └── docs/
     ├── BRIEF.md               # goals and decision log
@@ -264,8 +309,8 @@ resilience-copilot/
 |---|---|---|
 | 1 | Retrieval: corpus, chunking, local embeddings, Qdrant hybrid search, CLI | ✅ |
 | 2 | Local **MCP server**: 3 tools, 1 resource, 1 prompt, structured errors, MCP Inspector, `.mcp.json` | ✅ |
-| 3 | **Multi-agent workflow** on Claude: router, orchestrator-workers, evaluator-optimizer | ⏳ next |
-| 4 | **Reliability**: structured output, prompt caching, context management, retries/timeouts, **chaos tests** | |
+| 3 | **Multi-agent workflow** on Claude: routing, orchestrator-workers, parallelization, evaluator-optimizer | ✅ |
+| 4 | **Reliability**: structured output, prompt caching, context management, retries/timeouts, **chaos tests** | ⏳ next |
 | 5 | **Evals**: golden question set, before/after a prompt change | |
 | 6 | **Claude Code** config: CLAUDE.md, subagent, hook, `.mcp.json` | |
 | 7 | Architecture diagram, demo GIF, **skill-mapping** table | |

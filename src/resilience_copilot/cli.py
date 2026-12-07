@@ -5,6 +5,7 @@ Commands:
     rc ingest [--recreate]        load corpus -> chunk -> embed -> Qdrant
     rc search "q" [-k 5] [--mode hybrid|dense|sparse] [--type runbook|postmortem] [--service NAME]
     rc compare "q"                dense, sparse and hybrid rankings side by side
+    rc ask "q" [--trace]          answer with the Claude agents (needs ANTHROPIC_API_KEY)
     rc trace "q"                  every retrieval step for one question, explained (docs/user-journey.md)
     rc chunks [DOC_ID]            how documents were chunked
 
@@ -24,6 +25,7 @@ from .chunking import chunk_document, estimate_tokens
 from .config import get_settings
 from .corpus import CorpusError, load_corpus
 from .embeddings import EmbedderError
+from .agents.llm import AgentError
 from .store import Store, StoreError
 
 
@@ -270,6 +272,43 @@ def cmd_trace(args) -> int:
     return 0
 
 
+def cmd_ask(args) -> int:
+    """`rc ask`: answer a question with the multi-agent workflow (needs ANTHROPIC_API_KEY).
+
+    Args:
+        args: Parsed CLI args: question, trace (print agents, tool calls, tokens and cost).
+
+    Returns:
+        Exit code 0, or 2 if the API key is missing.
+    """
+    import asyncio
+    import os
+
+    from .agents.pipeline import answer
+
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        print("error: ANTHROPIC_API_KEY is not set. See docs/SETUP.md (section 'Claude API key').", file=sys.stderr)
+        return 2
+    t0 = time.perf_counter()
+    res = asyncio.run(answer(args.question))
+    print(res.answer)
+    if res.cited_ids:
+        print(f"\nSources: {', '.join(res.cited_ids)}")
+    tot = res.tracer.totals()
+    print(f"\n[{res.route} | {res.rounds} draft(s){'' if res.approved else ' | NOT approved'} | "
+          f"{tot['calls']} Claude calls | {tot['input_tokens']}+{tot['output_tokens']} tokens | "
+          f"~${tot['cost_usd']:.4f} | {time.perf_counter() - t0:.1f}s]")
+    if args.trace:
+        _bar("TRACE: events")
+        for e in res.tracer.events:
+            print("  " + e)
+        _bar("TRACE: Claude calls")
+        for c in res.tracer.calls:
+            print(f"  {c.agent:<13} {c.model:<18} in {c.input_tokens:>6}  out {c.output_tokens:>5}  "
+                  f"{c.ms:>6} ms  ${c.cost_usd:.5f}")
+    return 0
+
+
 def cmd_doctor(args) -> int:
     """`rc doctor`: check each part of the setup and print [ok] / [FAIL] per item, without stopping early.
 
@@ -342,6 +381,11 @@ def main(argv: list[str] | None = None) -> int:
     pc.add_argument("-k", type=int, default=3)
     pc.set_defaults(fn=cmd_compare)
 
+    pa = sub.add_parser("ask", help="answer a question with the Claude agents (needs ANTHROPIC_API_KEY)")
+    pa.add_argument("question")
+    pa.add_argument("--trace", action="store_true", help="print agents, tool calls, tokens and cost")
+    pa.set_defaults(fn=cmd_ask)
+
     pt = sub.add_parser("trace", help="show every retrieval step for one query (learning tool)")
     pt.add_argument("query")
     pt.add_argument("-k", type=int, default=5)
@@ -354,7 +398,7 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     try:
         return args.fn(args)
-    except (StoreError, EmbedderError, CorpusError) as e:
+    except (StoreError, EmbedderError, CorpusError, AgentError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     except RuntimeError as e:

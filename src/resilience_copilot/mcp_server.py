@@ -22,6 +22,7 @@ from __future__ import annotations
 import difflib
 import json
 import os
+import threading
 import uuid
 from collections import Counter
 from datetime import datetime, timezone
@@ -83,6 +84,11 @@ def _fail(code: str, message: str, hint: str) -> ToolError:
 
 
 # ---------------------------------------------------------------- shared state
+# Embedded Qdrant can be opened by only ONE client at a time, even inside one process. Parallel tool calls
+# (e.g. three retriever agents searching at once) must take turns. Each search takes ~20 ms, so queueing is
+# cheap; without this lock, concurrent calls failed with "already accessed by another instance".
+_STORE_LOCK = threading.Lock()
+
 @lru_cache(maxsize=4)
 def _embedder(kind: str, model: str, cache: str):
     """Load the embedder once per process and reuse it (the model is the slow part).
@@ -143,8 +149,8 @@ def _open_store() -> Store:
         if "already accessed by another instance" in str(e):
             raise _fail(
                 ErrorCode.BACKEND_UNAVAILABLE,
-                "The embedded Qdrant index is locked by another process (probably `rc ingest`).",
-                "Retry in a few seconds, or run Qdrant in Docker (docs/SETUP.md section 6).",
+                "The embedded Qdrant index is locked by another process (for example `rc ingest`).",
+                "Retry in a few seconds, or run Qdrant in Docker (docs/SETUP.md, 'Optional: Qdrant in Docker').",
             )
         raise
     except Exception as e:  # e.g. Qdrant server (RC_QDRANT_URL) not reachable
@@ -260,16 +266,18 @@ def search_knowledge_base(
     if service is not None and service not in _known_services():
         raise _fail(ErrorCode.INVALID_INPUT, f"Unknown service '{service}'.",
                     f"Valid services: {', '.join(_known_services())}. Or omit 'service'.")
-    store = _open_store()
-    try:
-        hits = store.search(query, k=k, mode="hybrid",
-                            doc_type=None if doc_type == "any" else doc_type, service=service)
-    except StoreError as e:
-        code = ErrorCode.INDEX_NOT_READY if "does not exist" in str(e) or "dims" in str(e) else ErrorCode.INVALID_INPUT
-        raise _fail(code, str(e), "Run `uv run rc ingest --recreate`, then retry." if code == ErrorCode.INDEX_NOT_READY
-                    else "Rephrase the query.")
-    finally:
-        store.close()
+    with _STORE_LOCK:
+        store = _open_store()
+        try:
+            hits = store.search(query, k=k, mode="hybrid",
+                                doc_type=None if doc_type == "any" else doc_type, service=service)
+        except StoreError as e:
+            code = (ErrorCode.INDEX_NOT_READY if "does not exist" in str(e) or "dims" in str(e)
+                    else ErrorCode.INVALID_INPUT)
+            raise _fail(code, str(e), "Run `uv run rc ingest --recreate`, then retry."
+                        if code == ErrorCode.INDEX_NOT_READY else "Rephrase the query.")
+        finally:
+            store.close()
     filters = {k_: v for k_, v in {"doc_type": doc_type, "service": service}.items() if v and v != "any"}
     note = None
     if not hits:

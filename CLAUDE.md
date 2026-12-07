@@ -30,22 +30,23 @@ uv sync                         # install (uv picks Python 3.13 from .python-ver
 uv run rc doctor                # check setup
 uv run rc ingest --recreate     # build the index
 uv run rc search "..." / rc compare "..." / rc trace "..." / rc chunks INC-2026-021
+uv run rc ask "..." --trace     # multi-agent answer (needs ANTHROPIC_API_KEY in the environment)
 uv run rc-mcp                   # MCP server (stdio); normally launched by a client via .mcp.json
 npx @modelcontextprotocol/inspector uv run rc-mcp   # inspect tools in a browser
-uv run pytest                   # offline tests (hash embedder, temp Qdrant), 21 tests incl. docstring check
+uv run pytest                   # offline tests (hash embedder, temp Qdrant), 29 tests incl. agents (fake Claude) and docstring check
 ```
 
 ## Layout
 - `data/corpus/{runbooks,postmortems}/*.md`: synthetic docs, YAML frontmatter (`id`, `type`, `title`, `services`, `severity`, `tags`)
-- `src/resilience_copilot/`: `corpus`, `chunking`, `embeddings`, `sparse`, `store`, `cli`, `mcp_server` (+ `agents`, `evals` to come)
+- `src/resilience_copilot/`: `corpus`, `chunking`, `embeddings`, `sparse`, `store`, `cli`, `mcp_server`, `agents/` (`llm`, `mcp_tools`, `roles`, `pipeline`) (+ `evals` to come)
 - `.mcp.json`: registers `rc-mcp` for Claude Code; `data/notes/notes.jsonl`: notes from `add_note`
 - `docs/BRIEF.md`: goals and decision log; `docs/SETUP.md`: install guide (macOS/Windows); `docs/user-journey.md`: one question traced end to end
 
 ## Milestones
 1. ✅ Retrieval: corpus, heading-aware chunking, local embeddings, Qdrant hybrid search, `rc` CLI
 2. ✅ MCP server: tools `search_knowledge_base`, `get_document`, `add_note`; resource `kb://services`; prompt `triage_incident`; structured ToolErrors; `.mcp.json`
-3. ⏳ Multi-agent: router + orchestrator-workers (retriever, analyst, writer) + reviewer (evaluator-optimizer)
-4. Reliability: JSON-schema output, prompt caching, context management, retries/timeouts, chaos tests
+3. ✅ Multi-agent: router + orchestrator-workers (parallel retrievers, analyst, writer) + reviewer (evaluator-optimizer); `rc ask`
+4. ⏳ Reliability: JSON-schema output, prompt caching, context management, retries/timeouts, chaos tests
 5. Evals: golden questions, scored before/after a prompt change
 6. Claude Code config: CLAUDE.md, a subagent, a hook, `.mcp.json`
 7. Repo polish: README diagram, demo GIF, skill-mapping table
@@ -74,6 +75,15 @@ Every module, class, function and method, in `src/` and `tests/`, nested helpers
 - Tool failures: `raise _fail(code, message, hint)` (ToolError with JSON). SDK prefixes "Error executing tool <name>: ".
 - Error codes: INVALID_INPUT, NOT_FOUND, INDEX_NOT_READY, BACKEND_UNAVAILABLE. Every hint says what to do next.
 - Constrain inputs in the signature (`Annotated[..., Field(...)]`); every new tool gets annotations and tests for its error paths.
+
+## Agent rules
+- Never hard-code or commit an API key. The SDK reads `ANTHROPIC_API_KEY` from the environment; docs tell users to set it.
+- Every system prompt starts with `ROLE: <NAME>` (test fakes dispatch on it).
+- Agent hand-offs are Pydantic models via `LLM.structured()` (structured outputs: `output_config.format` + `strict_schema()`); never parse free text between agents.
+- Never use `tool_choice` type `tool`/`any`: Sonnet 5.5 rejects it (400). The test fake asserts this.
+- Agents reach data only through MCP (`Toolbox`), with the fewest tools they need.
+- Every Claude call goes through `LLM.create()` so it's traced and priced. Update `PRICES` when models change.
+- New agent behaviour needs an offline test in `tests/test_agents.py` (FakeClient).
 
 ## Conventions
 - Errors are part of the interface: raise `StoreError`/`EmbedderError`/`CorpusError` with one actionable sentence; the CLI prints it, no traceback.

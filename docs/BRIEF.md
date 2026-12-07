@@ -34,3 +34,12 @@ and is then stress-tested with chaos experiments.
 - Errors: JSON tool errors with `error_code` + `hint`, so the model can recover (retry, fix input, follow a suggested id).
 - Embedded Qdrant is opened per tool call (not held), so `rc ingest` can run while the server is idle.
 - `mcp` moved from an optional extra to a core dependency.
+- Agents use the plain Anthropic SDK (`anthropic` 2.17, async) rather than the Claude Agent SDK, so each pattern is visible in code.
+- Router labels: triage, lookup, history, out_of_scope. Haiku for router/retrievers; Sonnet for orchestrator/analyst/writer/reviewer.
+- Typed hand-offs via forced tool calls + Pydantic validation (one self-correction retry). Milestone 4 adds `output_config` JSON schema and prompt caching.
+- Reviewer = deterministic citation check first (free, can't be argued with), then a Sonnet grounding review; max 2 revisions, then flag.
+- Pipeline follows `related` links of retrieved postmortems, fixing the "one document crowds out the runbook" problem found in MCP Inspector.
+- MCP server serialises embedded-Qdrant access with a lock: parallel retrievers exposed that concurrent opens of the embedded folder fail (3 of 5 parallel searches failed before the fix).
+- API key is never stored in the repo; users set `ANTHROPIC_API_KEY` themselves. Agent tests use a scripted fake Claude, so CI needs no key.
+- `anthropic` is a core dependency (an optional extra would leave `rc ask` broken after a plain `uv sync`).
+- Typed outputs switched from forced tool calls to structured outputs (`output_config.format`, JSON schema): the first live run failed with 400 "tool_choice type tool/any not supported for this model" on Sonnet 5.5 (Haiku accepted it, so the router worked and hid the problem). Schemas are sent in strict form (refs inlined, `additionalProperties: false`, length/count keywords dropped); Pydantic still enforces those limits.
