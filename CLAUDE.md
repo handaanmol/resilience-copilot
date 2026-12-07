@@ -60,6 +60,7 @@ Update all of these in the same change as the code, never later:
 - `CLAUDE.md`: stack, commands, layout, milestone status.
 - `docs/user-journey.md`: extend the journey with the new layer (e.g. MCP tool call, agent answer), using real output.
 - `docs/SETUP.md`: new prerequisites, commands and troubleshooting, for both macOS and Windows.
+- `docs/code-walkthrough.md`: the step-by-step code tour (files, functions, flow) whenever code paths change.
 - `docs/BRIEF.md`: decision log entry for each real decision.
 Copy-paste commands in docs: no inline `# comments` (zsh), give a PowerShell variant when syntax differs.
 

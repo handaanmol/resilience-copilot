@@ -29,7 +29,7 @@ whether an agent is actually reliable.
 
 ## How it works
 
-> **New here?** Read [docs/user-journey.md](docs/user-journey.md): two real questions followed step by step through the pipeline, with real output.
+> **New here?** [docs/user-journey.md](docs/user-journey.md) follows real questions through the system with real output. [docs/code-walkthrough.md](docs/code-walkthrough.md) walks through the code step by step, file by file and function by function, in the order it runs.
 
 ```mermaid
 flowchart LR
@@ -408,6 +408,7 @@ resilience-copilot/
 └── docs/
     ├── BRIEF.md               # goals and decision log
     ├── SETUP.md               # install guide: prerequisites, macOS + Windows, troubleshooting
+    ├── code-walkthrough.md    # the code, step by step, in the order it runs
     └── user-journey.md        # one question, step by step, with real output
 ```
 
