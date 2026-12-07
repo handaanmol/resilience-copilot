@@ -162,6 +162,26 @@ You should get a short bulleted summary of the circuit-breaker runbook citing `[
 uv run rc ask "payments slow, card processor returning 429" --trace
 ```
 
+### Runs, audit log and resuming
+Every `rc ask` prints a run id and saves `.data/runs/<run_id>/` (checkpoints + `trace.json` audit log).
+List recent runs:
+```bash
+uv run rc runs
+```
+If a run fails or times out, the error prints the exact resume command, for example:
+```bash
+uv run rc ask --resume 20261206-214512-ab12cd
+```
+Finished stages are loaded from checkpoints; only the remaining ones call Claude.
+
+### Measure cost and speed (optional)
+`rc bench` runs 3 fixed questions through the agents and saves the numbers (~$0.10–0.20 per run):
+```bash
+uv run rc bench --label baseline --baseline
+uv run rc bench --label optimized
+uv run rc bench --compare bench/results/baseline.json bench/results/optimized.json
+```
+
 ---
 
 ## 6. Verify it works
@@ -171,7 +191,8 @@ uv run rc ask "payments slow, card processor returning 429" --trace
 | Setup | `uv run rc doctor` | five `[ok]` lines and `All good.` |
 | Index | `uv run rc ingest --recreate` | `12 documents -> 77 chunks` and `Done: 77 chunks` |
 | Search | `uv run rc compare "x509 handshake failure"` | `RB-001/Step 2: Check upstream TLS and auth errors` first in all three rows |
-| Tests | `uv run pytest` | `29 passed` (offline; no model download or API key needed) |
+| Tests | `uv run pytest` | `42 passed` (offline; no model download or API key needed) |
+| Retrieval eval | `uv run rc eval` | a table with hit@3 / recall@5 / MRR for dense, sparse, hybrid |
 | Agents | `uv run rc ask "what does RB-005 say?"` | a cited summary of RB-005 and a cost line (needs the API key) |
 | MCP server | `npx @modelcontextprotocol/inspector uv run rc-mcp` | Inspector opens; *Tools* lists `search_knowledge_base`, `get_document`, `add_note` |
 
@@ -205,6 +226,12 @@ The repo ships `.mcp.json`, so open Claude Code **in the repo folder** and appro
 claude mcp list
 ```
 Then ask, for example: *"Have we seen a retry storm before? Use the resilience-copilot tools."*
+
+The repo also configures Claude Code for you (`.claude/`):
+- **Subagent `incident-triager`**: Claude delegates live-symptom questions to it. Run `/agents` to see it.
+- **Hooks**: edits to `data/corpus/postmortems/` are blocked (use `add_note`), and any Python edit is checked for docstrings.
+  Hooks run `python3`; on Windows, if only `python` exists, edit the two commands in `.claude/settings.json`.
+- **Permissions**: the read-only MCP tools are allowed; `add_note` asks first.
 
 ### Claude Desktop
 Edit the config file and add the server with the **absolute path** to your clone (Desktop doesn't start in the repo folder).
@@ -282,6 +309,12 @@ None are required. Defaults work out of the box.
 | `RC_CHUNK_TOKENS` / `RC_CHUNK_OVERLAP` | `350` / `50` | chunk size and overlap |
 | `RC_CORPUS_DIR` | `data/corpus` | where documents are read from |
 | `RC_NOTES_PATH` | `data/notes/notes.jsonl` | where `add_note` writes |
+| `ANTHROPIC_API_KEY` | *(unset)* | your Claude API key, needed by `rc ask` / `rc bench` only. Never commit it. |
+| `RC_DEADLINE_S` | `180` | time limit for one question (then: error + resumable checkpoints) |
+| `RC_TOOL_TIMEOUT_S` | `30` | timeout for each MCP tool request |
+| `RC_RUNS_DIR` | `.data/runs` | run folders (checkpoints + audit logs) |
+| `RC_CACHE` / `RC_TRIM` / `RC_DOC_CACHE` | `1` | prompt caching / trimmed retriever context / shared documents (`0` disables, for benchmarking) |
+| `RC_PLANNER` | `v2` | orchestrator prompt version (`v1` = original) |
 
 **For the current terminal only.** macOS:
 ```bash
@@ -361,4 +394,7 @@ Run `uv run rc doctor` first. It names the failing piece.
 | `rc ask`: `AuthenticationError` / `invalid x-api-key` | The key is wrong or revoked. Create a new one in the console. |
 | `rc ask`: `RateLimitError` / `overloaded` | The SDK already retried 3 times with backoff. Wait a minute and retry, or check your console limits. |
 | `rc ask`: `NotFoundError` mentioning a model | The model id isn't available to your account. Model ids are in `src/resilience_copilot/agents/llm.py`. |
+| `rc ask`: `Question timed out after 180s ... resume with: uv run rc ask --resume <id>` | Run the printed command. Finished stages are reused. Raise the limit with `RC_DEADLINE_S` if your network is slow. |
+| Answer says `knowledge base is unavailable` | The MCP server couldn't be reached or timed out. Run `uv run rc doctor`, then retry. |
+| Answer ends with `Partial answer: retriever ... failed` | One research worker failed; the answer uses the others. The details are in `.data/runs/<run_id>/trace.json`. |
 | Windows: first `uv sync` is slow | Antivirus scanning new files. It's a one-off; later runs are fast. |

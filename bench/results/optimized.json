@@ -1,0 +1,90 @@
+{
+  "label": "optimized",
+  "features": {
+    "cache": true,
+    "trim": true,
+    "doc_cache": true,
+    "planner": "v2"
+  },
+  "questions": [
+    {
+      "question": "payments slow after the provider started struggling",
+      "route": "triage",
+      "seconds": 69.9,
+      "calls": 18,
+      "input_tokens": 58,
+      "output_tokens": 12303,
+      "cache_write": 35755,
+      "cache_read": 27528,
+      "cost_usd": 0.13656,
+      "get_document_mcp_calls": 3,
+      "documents": [
+        "INC-2026-021",
+        "RB-005",
+        "RB-001"
+      ],
+      "cited_ids": [
+        "INC-2026-021",
+        "RB-001",
+        "RB-005",
+        "RB-006"
+      ],
+      "approved": false,
+      "rounds": 3
+    },
+    {
+      "question": "have we ever had an outage caused by an expired certificate?",
+      "route": "history",
+      "seconds": 25.6,
+      "calls": 8,
+      "input_tokens": 28,
+      "output_tokens": 3828,
+      "cache_write": 14830,
+      "cache_read": 5994,
+      "cost_usd": 0.04933,
+      "get_document_mcp_calls": 3,
+      "documents": [
+        "INC-2026-014",
+        "RB-003",
+        "RB-001"
+      ],
+      "cited_ids": [
+        "INC-2026-014",
+        "RB-001",
+        "RB-003"
+      ],
+      "approved": true,
+      "rounds": 1
+    },
+    {
+      "question": "what does RB-002 say about checking clients after a failover?",
+      "route": "lookup",
+      "seconds": 9.9,
+      "calls": 4,
+      "input_tokens": 16,
+      "output_tokens": 849,
+      "cache_write": 4357,
+      "cache_read": 0,
+      "cost_usd": 0.01743,
+      "get_document_mcp_calls": 1,
+      "documents": [
+        "RB-002"
+      ],
+      "cited_ids": [
+        "RB-002"
+      ],
+      "approved": true,
+      "rounds": 2
+    }
+  ],
+  "totals": {
+    "calls": 30,
+    "input_tokens": 102,
+    "output_tokens": 16980,
+    "cache_write": 54942,
+    "cache_read": 33522,
+    "cost_usd": 0.20332,
+    "seconds": 105.4,
+    "get_document_mcp_calls": 7
+  }
+}

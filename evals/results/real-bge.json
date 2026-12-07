@@ -1,0 +1,537 @@
+{
+  "label": "real-bge",
+  "embedder": "fastembed",
+  "summary": {
+    "dense": {
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "MRR": 0.95
+    },
+    "sparse": {
+      "hit@3": 1.0,
+      "recall@5": 0.95,
+      "MRR": 0.883
+    },
+    "hybrid": {
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "MRR": 0.883
+    }
+  },
+  "per_question": [
+    {
+      "mode": "dense",
+      "q": "x509 handshake failure",
+      "expected": [
+        "RB-001",
+        "RB-003",
+        "INC-2026-014"
+      ],
+      "top5": [
+        "RB-001",
+        "INC-2026-014",
+        "RB-003",
+        "INC-2026-021",
+        "RB-002"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "dense",
+      "q": "payments slow after the provider started struggling",
+      "expected": [
+        "INC-2026-021",
+        "RB-005"
+      ],
+      "top5": [
+        "INC-2026-021",
+        "RB-001",
+        "RB-005",
+        "INC-2026-033"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "dense",
+      "q": "card processor returning 429 and our retries keep going up",
+      "expected": [
+        "INC-2026-021",
+        "RB-005"
+      ],
+      "top5": [
+        "RB-001",
+        "INC-2026-021",
+        "RB-005"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 0.5
+    },
+    {
+      "mode": "dense",
+      "q": "writes failing with read-only transaction after the database switched over",
+      "expected": [
+        "INC-2026-033",
+        "RB-002"
+      ],
+      "top5": [
+        "RB-002",
+        "INC-2026-033",
+        "INC-2026-027"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "dense",
+      "q": "services crash looping right after someone changed a feature flag",
+      "expected": [
+        "INC-2026-027",
+        "RB-006"
+      ],
+      "top5": [
+        "RB-006",
+        "INC-2026-027",
+        "INC-2026-038"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "dense",
+      "q": "receipt emails delayed, consumer stuck on one partition",
+      "expected": [
+        "INC-2026-038",
+        "RB-004"
+      ],
+      "top5": [
+        "RB-004",
+        "INC-2026-038",
+        "INC-2026-027",
+        "INC-2026-021",
+        "INC-2026-033"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "dense",
+      "q": "lots of unrelated services erroring at once after a node upgrade",
+      "expected": [
+        "INC-2026-042",
+        "RB-001"
+      ],
+      "top5": [
+        "RB-001",
+        "RB-006",
+        "INC-2026-042",
+        "RB-003",
+        "INC-2026-027"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "dense",
+      "q": "how do I roll back a bad config change",
+      "expected": [
+        "RB-006"
+      ],
+      "top5": [
+        "RB-006",
+        "INC-2026-027",
+        "RB-001",
+        "RB-002"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "dense",
+      "q": "internal certificate expired, how do I rotate it",
+      "expected": [
+        "RB-003",
+        "INC-2026-014"
+      ],
+      "top5": [
+        "RB-003",
+        "INC-2026-014",
+        "RB-001",
+        "RB-006"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "dense",
+      "q": "breaker keeps opening and closing",
+      "expected": [
+        "RB-005"
+      ],
+      "top5": [
+        "RB-005",
+        "RB-001",
+        "INC-2026-021",
+        "RB-003",
+        "RB-002"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "sparse",
+      "q": "x509 handshake failure",
+      "expected": [
+        "RB-001",
+        "RB-003",
+        "INC-2026-014"
+      ],
+      "top5": [
+        "RB-001",
+        "RB-003",
+        "INC-2026-014",
+        "INC-2026-027"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "sparse",
+      "q": "payments slow after the provider started struggling",
+      "expected": [
+        "INC-2026-021",
+        "RB-005"
+      ],
+      "top5": [
+        "RB-004",
+        "RB-001",
+        "RB-005",
+        "RB-006",
+        "INC-2026-042"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 0.5,
+      "rr": 0.3333333333333333
+    },
+    {
+      "mode": "sparse",
+      "q": "card processor returning 429 and our retries keep going up",
+      "expected": [
+        "INC-2026-021",
+        "RB-005"
+      ],
+      "top5": [
+        "RB-001",
+        "RB-005",
+        "INC-2026-021"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 0.5
+    },
+    {
+      "mode": "sparse",
+      "q": "writes failing with read-only transaction after the database switched over",
+      "expected": [
+        "INC-2026-033",
+        "RB-002"
+      ],
+      "top5": [
+        "RB-002",
+        "INC-2026-033",
+        "INC-2026-038",
+        "INC-2026-027",
+        "RB-006"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "sparse",
+      "q": "services crash looping right after someone changed a feature flag",
+      "expected": [
+        "INC-2026-027",
+        "RB-006"
+      ],
+      "top5": [
+        "INC-2026-027",
+        "RB-006",
+        "INC-2026-038"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "sparse",
+      "q": "receipt emails delayed, consumer stuck on one partition",
+      "expected": [
+        "INC-2026-038",
+        "RB-004"
+      ],
+      "top5": [
+        "INC-2026-038",
+        "RB-004",
+        "INC-2026-027",
+        "INC-2026-033",
+        "RB-003"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "sparse",
+      "q": "lots of unrelated services erroring at once after a node upgrade",
+      "expected": [
+        "INC-2026-042",
+        "RB-001"
+      ],
+      "top5": [
+        "INC-2026-042",
+        "INC-2026-027",
+        "RB-001",
+        "INC-2026-033",
+        "INC-2026-038"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "sparse",
+      "q": "how do I roll back a bad config change",
+      "expected": [
+        "RB-006"
+      ],
+      "top5": [
+        "RB-006",
+        "RB-001",
+        "INC-2026-027",
+        "INC-2026-038",
+        "INC-2026-042"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "sparse",
+      "q": "internal certificate expired, how do I rotate it",
+      "expected": [
+        "RB-003",
+        "INC-2026-014"
+      ],
+      "top5": [
+        "RB-003",
+        "INC-2026-014",
+        "RB-001",
+        "INC-2026-042"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "sparse",
+      "q": "breaker keeps opening and closing",
+      "expected": [
+        "RB-005"
+      ],
+      "top5": [
+        "RB-005",
+        "RB-001",
+        "INC-2026-021"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "hybrid",
+      "q": "x509 handshake failure",
+      "expected": [
+        "RB-001",
+        "RB-003",
+        "INC-2026-014"
+      ],
+      "top5": [
+        "RB-001",
+        "INC-2026-014",
+        "RB-003",
+        "INC-2026-027",
+        "INC-2026-021"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "hybrid",
+      "q": "payments slow after the provider started struggling",
+      "expected": [
+        "INC-2026-021",
+        "RB-005"
+      ],
+      "top5": [
+        "RB-001",
+        "RB-004",
+        "INC-2026-021",
+        "RB-005",
+        "RB-006"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 0.3333333333333333
+    },
+    {
+      "mode": "hybrid",
+      "q": "card processor returning 429 and our retries keep going up",
+      "expected": [
+        "INC-2026-021",
+        "RB-005"
+      ],
+      "top5": [
+        "RB-001",
+        "INC-2026-021",
+        "RB-005"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 0.5
+    },
+    {
+      "mode": "hybrid",
+      "q": "writes failing with read-only transaction after the database switched over",
+      "expected": [
+        "INC-2026-033",
+        "RB-002"
+      ],
+      "top5": [
+        "RB-002",
+        "INC-2026-033",
+        "INC-2026-038",
+        "INC-2026-027",
+        "RB-006"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "hybrid",
+      "q": "services crash looping right after someone changed a feature flag",
+      "expected": [
+        "INC-2026-027",
+        "RB-006"
+      ],
+      "top5": [
+        "RB-006",
+        "INC-2026-027",
+        "INC-2026-038"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "hybrid",
+      "q": "receipt emails delayed, consumer stuck on one partition",
+      "expected": [
+        "INC-2026-038",
+        "RB-004"
+      ],
+      "top5": [
+        "INC-2026-038",
+        "RB-004",
+        "INC-2026-027",
+        "INC-2026-033",
+        "INC-2026-021"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "hybrid",
+      "q": "lots of unrelated services erroring at once after a node upgrade",
+      "expected": [
+        "INC-2026-042",
+        "RB-001"
+      ],
+      "top5": [
+        "INC-2026-042",
+        "RB-001",
+        "RB-006",
+        "INC-2026-027",
+        "RB-003"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "hybrid",
+      "q": "how do I roll back a bad config change",
+      "expected": [
+        "RB-006"
+      ],
+      "top5": [
+        "RB-006",
+        "INC-2026-027",
+        "RB-001",
+        "INC-2026-042"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "hybrid",
+      "q": "internal certificate expired, how do I rotate it",
+      "expected": [
+        "RB-003",
+        "INC-2026-014"
+      ],
+      "top5": [
+        "RB-003",
+        "INC-2026-014",
+        "RB-001",
+        "RB-002"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    },
+    {
+      "mode": "hybrid",
+      "q": "breaker keeps opening and closing",
+      "expected": [
+        "RB-005"
+      ],
+      "top5": [
+        "RB-005",
+        "RB-001",
+        "INC-2026-021",
+        "RB-003",
+        "RB-002"
+      ],
+      "hit@3": 1.0,
+      "recall@5": 1.0,
+      "rr": 1.0
+    }
+  ]
+}

@@ -43,3 +43,10 @@ and is then stress-tested with chaos experiments.
 - API key is never stored in the repo; users set `ANTHROPIC_API_KEY` themselves. Agent tests use a scripted fake Claude, so CI needs no key.
 - `anthropic` is a core dependency (an optional extra would leave `rc ask` broken after a plain `uv sync`).
 - Typed outputs switched from forced tool calls to structured outputs (`output_config.format`, JSON schema): the first live run failed with 400 "tool_choice type tool/any not supported for this model" on Sonnet 5.5 (Haiku accepted it, so the router worked and hid the problem). Schemas are sent in strict form (refs inlined, `additionalProperties: false`, length/count keywords dropped); Pydantic still enforces those limits.
+- Milestone 4 optimisations are switchable (`RC_CACHE`, `RC_TRIM`, `RC_DOC_CACHE`, `RC_PLANNER`) and measured with `rc bench` (3 fixed questions, real API, JSON results in bench/results/), so the article reports measured before/after numbers.
+- Prompt caching uses automatic caching (top-level `cache_control`); the minimum cacheable prompt is 512 tokens on all 5.5 models, and shorter prompts are processed uncached without error.
+- Shared document fetches dedupe *in-flight* requests too: a test found two parallel retrievers both missing the cache and fetching the same document.
+- Checkpoints + audit log per question (`.data/runs/<run_id>/`): each stage's typed output saved as it finishes; `rc ask --resume` skips finished stages; `trace.json` written for every run including failures.
+- Overall deadline (RC_DEADLINE_S, 180 s) and MCP request timeout (RC_TOOL_TIMEOUT_S, 30 s); retrievers run with `return_exceptions` so one failure gives a partial answer; MCP server failure gives an explicit "knowledge base unavailable" answer, never a guess.
+- Evals scope: offline retrieval eval (10 golden questions, hit@3/recall@5/MRR) shipped now; LLM-judged answer evals deferred. First result: dense MRR 0.95 > hybrid 0.88 on this set.
+- Claude Code config: subagent `incident-triager` (read-only MCP tools), PreToolUse hook protecting postmortems, PostToolUse docstring hook, settings allowing read tools and asking before `add_note`.

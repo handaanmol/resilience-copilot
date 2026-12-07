@@ -1,0 +1,15 @@
+{
+  "description": "Golden questions for retrieval evals. 'expected' = documents a good answer must draw on. Mix of exact-term and everyday wording.",
+  "questions": [
+    {"q": "x509 handshake failure", "expected": ["RB-001", "RB-003", "INC-2026-014"]},
+    {"q": "payments slow after the provider started struggling", "expected": ["INC-2026-021", "RB-005"]},
+    {"q": "card processor returning 429 and our retries keep going up", "expected": ["INC-2026-021", "RB-005"]},
+    {"q": "writes failing with read-only transaction after the database switched over", "expected": ["INC-2026-033", "RB-002"]},
+    {"q": "services crash looping right after someone changed a feature flag", "expected": ["INC-2026-027", "RB-006"]},
+    {"q": "receipt emails delayed, consumer stuck on one partition", "expected": ["INC-2026-038", "RB-004"]},
+    {"q": "lots of unrelated services erroring at once after a node upgrade", "expected": ["INC-2026-042", "RB-001"]},
+    {"q": "how do I roll back a bad config change", "expected": ["RB-006"]},
+    {"q": "internal certificate expired, how do I rotate it", "expected": ["RB-003", "INC-2026-014"]},
+    {"q": "breaker keeps opening and closing", "expected": ["RB-005"]}
+  ]
+}

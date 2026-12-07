@@ -43,6 +43,8 @@ class Usage:
 
     input_tokens: int = 100
     output_tokens: int = 50
+    cache_creation_input_tokens: int = 0
+    cache_read_input_tokens: int = 0
 
 
 @dataclass
@@ -95,6 +97,8 @@ class FakeClient:
             blocks = m["content"] if isinstance(m["content"], list) else [{"type": "text", "text": m["content"]}]
             assert all(b.get("text", "x").strip() for b in blocks if b.get("type") == "text"), "empty text block"
         msg = self.responders[role](kwargs)
+        if asyncio.iscoroutine(msg):  # responders may be async (e.g. to simulate a slow model)
+            msg = await msg
         if "output_config" in kwargs and msg.content and msg.content[0].type == "tool_use":
             # structured-output agents answer with JSON text, not a tool call
             msg = Msg([Block(type="text", text=json.dumps(msg.content[0].input))])
@@ -168,7 +172,8 @@ def mcp_server(tmp_path_factory):
         The `mcp` server object, for in-process Toolbox connections.
     """
     tmp = tmp_path_factory.mktemp("agents")
-    os.environ.update(RC_EMBEDDER="hash", RC_QDRANT_PATH=str(tmp / "q"), RC_NOTES_PATH=str(tmp / "n.jsonl"))
+    os.environ.update(RC_EMBEDDER="hash", RC_QDRANT_PATH=str(tmp / "q"), RC_NOTES_PATH=str(tmp / "n.jsonl"),
+                      RC_RUNS_DIR=str(tmp / "runs"))
     os.environ.pop("RC_QDRANT_URL", None)
     s = get_settings()
     st = Store(s, HashEmbedder())
@@ -178,7 +183,7 @@ def mcp_server(tmp_path_factory):
     from resilience_copilot.mcp_server import mcp
 
     yield mcp
-    for k in ("RC_EMBEDDER", "RC_QDRANT_PATH", "RC_NOTES_PATH"):
+    for k in ("RC_EMBEDDER", "RC_QDRANT_PATH", "RC_NOTES_PATH", "RC_RUNS_DIR"):
         os.environ.pop(k, None)
 
 
@@ -314,3 +319,60 @@ def test_strict_schema_is_self_contained_and_closed():
     assert "$ref" not in text and "$defs" not in text and "minLength" not in text and "maxItems" not in text
     assert sch["additionalProperties"] is False
     assert sch["properties"]["steps"]["items"]["additionalProperties"] is False
+
+
+def test_caching_flag_controls_cache_control(mcp_server):
+    """With caching on, every request carries top-level cache_control; with it off, none do."""
+    from resilience_copilot.agents.llm import Features
+
+    for on in (True, False):
+        fake = FakeClient({"ROUTER": lambda kw: tool("submit_route", {"label": "out_of_scope", "reason": "x"})})
+
+        async def go():
+            """Answer with explicit features."""
+            async with Toolbox(mcp_server) as tb:
+                return await answer("poem", LLM(client=fake, features=Features(cache=on)), tb)
+
+        asyncio.run(go())
+        assert ("cache_control" in fake.requests[0][1]) is on
+
+
+def test_cost_includes_cache_reads_and_writes():
+    """Cost = uncached input + 1.25x cache writes + 0.05x (Sonnet) cache reads + output."""
+    from resilience_copilot.agents.llm import Features
+
+    fake = FakeClient({"WRITER": lambda kw: Msg([Block(type="text", text="{}")],
+                                                Usage(input_tokens=1000, output_tokens=0,
+                                                      cache_creation_input_tokens=1000, cache_read_input_tokens=10000))})
+    llm = LLM(client=fake, features=Features())
+    asyncio.run(llm.create(agent="writer", model="claude-sonnet-5-5", system="ROLE: WRITER", messages=[{"role": "user", "content": "x"}]))
+    c = llm.tracer.calls[0]
+    assert (c.cache_write, c.cache_read) == (1000, 10000)
+    assert abs(c.cost_usd - (1000 * 2 + 1000 * 2 * 1.25 + 10000 * 2 * 0.05) / 1e6) < 1e-12
+
+
+def test_shared_documents_and_trimming(mcp_server):
+    """Two retrievers opening the same document cost one MCP call; retrievers see previews, not full text."""
+    seen: list[str] = []
+
+    def opener(kw: dict) -> Msg:
+        """Fake retriever: open INC-2026-021, then submit; record what the tool result looked like.
+
+        Args:
+            kw: Request kwargs.
+
+        Returns:
+            The next scripted step.
+        """
+        if not has_tool_result(kw):
+            return tool("get_document", {"doc_id": "INC-2026-021"})
+        seen.append(kw["messages"][-1]["content"][0]["content"])
+        return tool("submit_evidence", {"angle": "x", "queries_used": [],
+                                        "passages": [{"doc_id": "INC-2026-021", "section": "Root cause", "why": "y"}]}, "t2")
+
+    fake = FakeClient({"ROUTER": ROUTE_TRIAGE, "ORCHESTRATOR": PLAN_2, "RETRIEVER": opener, "ANALYST": FINDINGS,
+                       "WRITER": lambda kw: tool("submit_draft", GOOD_DRAFT), "REVIEWER": APPROVE})
+    res, tb = run(fake, mcp_server, "retry storm")
+    assert sum(1 for n, a, _ in tb.calls if n == "get_document" and a["doc_id"] == "INC-2026-021") == 1
+    assert tb.doc_cache_hits >= 1
+    assert all('"preview"' in s and "previews only" in s for s in seen)

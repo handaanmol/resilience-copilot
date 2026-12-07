@@ -401,7 +401,26 @@ hand-offs, tools with good errors, links followed by code, and a reviewer that c
 
 ---
 
+## Layer 4: when things go wrong
+
+The same question, with failures injected on purpose (`tests/test_chaos.py`). What the on-call engineer sees:
+
+| What breaks | What they get |
+|---|---|
+| The MCP server dies mid-question | *"The knowledge base is unavailable right now (ConnectionError: broken pipe), so I won't guess."* No invented runbook steps. |
+| Nothing relevant exists | *"I couldn't find anything relevant in the runbooks or postmortems."* No citations to documents that weren't read. |
+| One of three research agents crashes | The answer, built from the other two, ends with *"⚠️ Partial answer: retriever for 'circuit breaker runbook' failed"*. |
+| Claude is too slow | *"Question timed out after 180s. Finished stages are saved; resume with: uv run rc ask --resume 20261206-…"*. Resuming reruns only the stages that hadn't finished. |
+| A model returns broken output twice | One clear line naming the agent and the run to resume. |
+
+Every run, good or bad, leaves an audit log (`.data/runs/<run_id>/trace.json`): which documents were read, every call's tokens and
+cost, the reviewer's verdict and the final answer. `uv run rc runs` lists them.
+
+**Takeaway:** a reliable assistant isn't one that never fails. It fails **visibly, safely and resumably**, and never fills a gap with a guess.
+
+---
+
 ## What's next
 
-- **Milestone 4, reliability:** JSON-schema output, prompt caching for the big system prompts, context management for long
-  sessions, timeouts and retries, and **chaos tests**: MCP server down, empty results, bad tool input, slow model.
+- LLM-judged answer evals (correct incident? correct steps? faithful commands?) on the golden set, scored before and after prompt changes.
+- A demo GIF of `rc ask --trace`.

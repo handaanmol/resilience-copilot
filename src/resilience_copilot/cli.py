@@ -6,6 +6,10 @@ Commands:
     rc search "q" [-k 5] [--mode hybrid|dense|sparse] [--type runbook|postmortem] [--service NAME]
     rc compare "q"                dense, sparse and hybrid rankings side by side
     rc ask "q" [--trace]          answer with the Claude agents (needs ANTHROPIC_API_KEY)
+    rc ask --resume RUN_ID        resume a failed/timed-out run from its checkpoints
+    rc runs                       list recent runs (audit logs in .data/runs/)
+    rc bench [--label L] [--baseline] | --compare A.json B.json   measure agents before/after optimisations
+    rc eval [--label L]           retrieval quality on evals/golden.json (hit@3, recall@5, MRR), offline
     rc trace "q"                  every retrieval step for one question, explained (docs/user-journey.md)
     rc chunks [DOC_ID]            how documents were chunked
 
@@ -275,11 +279,13 @@ def cmd_trace(args) -> int:
 def cmd_ask(args) -> int:
     """`rc ask`: answer a question with the multi-agent workflow (needs ANTHROPIC_API_KEY).
 
+    Every run gets a folder in .data/runs/<run_id>/ with checkpoints and an audit log (trace.json).
+
     Args:
-        args: Parsed CLI args: question, trace (print agents, tool calls, tokens and cost).
+        args: Parsed CLI args: question (or --resume RUN_ID), trace (print agents, tool calls, tokens, cost).
 
     Returns:
-        Exit code 0, or 2 if the API key is missing.
+        Exit code 0, or 2 if the API key or question is missing.
     """
     import asyncio
     import os
@@ -289,15 +295,20 @@ def cmd_ask(args) -> int:
     if not os.environ.get("ANTHROPIC_API_KEY"):
         print("error: ANTHROPIC_API_KEY is not set. See docs/SETUP.md (section 'Claude API key').", file=sys.stderr)
         return 2
+    if not args.question and not args.resume:
+        print("error: give a question, or --resume RUN_ID (see `rc runs`).", file=sys.stderr)
+        return 2
     t0 = time.perf_counter()
-    res = asyncio.run(answer(args.question))
+    res = asyncio.run(answer(args.question, resume=args.resume))
     print(res.answer)
     if res.cited_ids:
         print(f"\nSources: {', '.join(res.cited_ids)}")
     tot = res.tracer.totals()
-    print(f"\n[{res.route} | {res.rounds} draft(s){'' if res.approved else ' | NOT approved'} | "
-          f"{tot['calls']} Claude calls | {tot['input_tokens']}+{tot['output_tokens']} tokens | "
+    print(f"\n[{res.route} | {res.rounds} draft(s){'' if res.approved else ' | NOT approved'}"
+          f"{' | PARTIAL' if res.warnings else ''} | {tot['calls']} Claude calls | "
+          f"{tot['input_tokens']}+{tot['output_tokens']} tokens (cache read {tot['cache_read']}) | "
           f"~${tot['cost_usd']:.4f} | {time.perf_counter() - t0:.1f}s]")
+    print(f"[run {res.run_id}: audit log .data/runs/{res.run_id}/trace.json]")
     if args.trace:
         _bar("TRACE: events")
         for e in res.tracer.events:
@@ -305,7 +316,66 @@ def cmd_ask(args) -> int:
         _bar("TRACE: Claude calls")
         for c in res.tracer.calls:
             print(f"  {c.agent:<13} {c.model:<18} in {c.input_tokens:>6}  out {c.output_tokens:>5}  "
-                  f"{c.ms:>6} ms  ${c.cost_usd:.5f}")
+                  f"cache w {c.cache_write:>5} r {c.cache_read:>6}  {c.ms:>6} ms  ${c.cost_usd:.5f}")
+    return 0
+
+
+def cmd_runs(args) -> int:
+    """`rc runs`: list recent runs (audit logs) with status and cost.
+
+    Args:
+        args: Parsed CLI args: limit.
+
+    Returns:
+        Exit code 0.
+    """
+    from .agents.runs import list_runs, runs_dir
+
+    runs = list_runs(args.limit)
+    if not runs:
+        print(f"No runs yet in {runs_dir()}.")
+    for r in runs:
+        cost = f"${r['cost_usd']:.4f}" if r["cost_usd"] is not None else "-"
+        print(f"{r['run_id']}  {r['status']:<10} {cost:>9}  {r['question'][:60]}")
+    return 0
+
+
+def cmd_bench(args) -> int:
+    """`rc bench`: measure the agents on fixed questions, or compare two saved runs.
+
+    Args:
+        args: Parsed CLI args: label, baseline (all milestone-4 switches off), compare (two result files).
+
+    Returns:
+        Exit code 0, or 2 if the API key is missing for a live run.
+    """
+    import os
+
+    from .bench import compare, main_bench
+
+    if args.compare:
+        print(compare(*args.compare))
+        return 0
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        print("error: ANTHROPIC_API_KEY is not set. See docs/SETUP.md (section 'Claude API key').", file=sys.stderr)
+        return 2
+    main_bench(args.label, args.baseline)
+    return 0
+
+
+def cmd_eval(args) -> int:
+    """`rc eval`: score dense / sparse / hybrid retrieval on the golden questions (offline, free).
+
+    Args:
+        args: Parsed CLI args: label.
+
+    Returns:
+        Exit code 0.
+    """
+    from .evals import print_eval, run_eval
+
+    print_eval(run_eval(args.label))
+    print(f"\nSaved: evals/results/{args.label}.json")
     return 0
 
 
@@ -382,9 +452,24 @@ def main(argv: list[str] | None = None) -> int:
     pc.set_defaults(fn=cmd_compare)
 
     pa = sub.add_parser("ask", help="answer a question with the Claude agents (needs ANTHROPIC_API_KEY)")
-    pa.add_argument("question")
+    pa.add_argument("question", nargs="?")
     pa.add_argument("--trace", action="store_true", help="print agents, tool calls, tokens and cost")
+    pa.add_argument("--resume", metavar="RUN_ID", help="resume a failed/timed-out run from its checkpoints")
     pa.set_defaults(fn=cmd_ask)
+
+    pr = sub.add_parser("runs", help="list recent runs (audit logs) with status and cost")
+    pr.add_argument("--limit", type=int, default=20)
+    pr.set_defaults(fn=cmd_runs)
+
+    pb = sub.add_parser("bench", help="measure cost/latency/tokens on fixed questions, or compare two runs")
+    pb.add_argument("--label", default="run", help="name of this run (bench/results/<label>.json)")
+    pb.add_argument("--baseline", action="store_true", help="milestone-3 behaviour: caching/trim/doc-sharing off, planner v1")
+    pb.add_argument("--compare", nargs=2, metavar=("BEFORE.json", "AFTER.json"), help="print a before/after table")
+    pb.set_defaults(fn=cmd_bench)
+
+    pe = sub.add_parser("eval", help="score retrieval on the golden questions (offline, no API)")
+    pe.add_argument("--label", default="retrieval")
+    pe.set_defaults(fn=cmd_eval)
 
     pt = sub.add_parser("trace", help="show every retrieval step for one query (learning tool)")
     pt.add_argument("query")

@@ -9,3 +9,6 @@ dist/
 # Personal, local-only context (never commit)
 CLAUDE.local.md
 private/
+
+# Claude Code personal settings
+.claude/settings.local.json

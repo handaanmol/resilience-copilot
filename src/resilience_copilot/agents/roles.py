@@ -130,11 +130,22 @@ async def route(llm: LLM, question: str) -> Route:
 
 
 # ============================================================ orchestrator
-ORCHESTRATOR_SYSTEM = """ROLE: ORCHESTRATOR
+ORCHESTRATOR_SYSTEM_V1 = """ROLE: ORCHESTRATOR
 You plan research for an on-call question over Acme Pay runbooks and postmortems.
 Split the question into 1-3 INDEPENDENT search angles that parallel researchers can run at the same time,
 e.g. the symptom itself, the likely failing dependency, the recovery procedure. Use system terms (service names,
 error types) rather than the user's casual words. Fewer angles for simple questions. Call submit_plan."""
+
+ORCHESTRATOR_SYSTEM = """ROLE: ORCHESTRATOR
+You plan research for an on-call question over Acme Pay runbooks (what to do) and postmortems (what happened before).
+Each angle goes to a separate researcher running in parallel, so angles must NOT overlap.
+Pick only what the question needs, from:
+  - SYMPTOM: past incidents with the same symptom (postmortems)
+  - CAUSE: the likely failing component or mechanism, in system terms
+  - FIX: the runbook procedure to mitigate it
+Use 1 angle for a narrow question, 2-3 only if they would find different documents.
+Each angle: at most 12 words, using service names and failure patterns, not the user's casual words.
+Return the plan."""
 
 
 async def plan(llm: LLM, question: str, label: str) -> Plan:
@@ -148,7 +159,8 @@ async def plan(llm: LLM, question: str, label: str) -> Plan:
     Returns:
         Plan with 1-3 angles.
     """
-    p = await llm.structured(agent="orchestrator", model=SONNET, system=ORCHESTRATOR_SYSTEM,
+    system = ORCHESTRATOR_SYSTEM if llm.features.planner == "v2" else ORCHESTRATOR_SYSTEM_V1
+    p = await llm.structured(agent="orchestrator", model=SONNET, system=system,
                              user=f"Question type: {label}\nQuestion: {question}", schema=Plan,
                              tool_name="submit_plan", max_tokens=500)
     llm.tracer.event("orchestrator", f"{len(p.angles)} angles: {p.angles}")
@@ -219,10 +231,36 @@ async def retrieve(llm: LLM, toolbox: Toolbox, question: str, angle: str, index:
                                        f"{sorted({p.doc_id for p in ev.passages})}")
                 return ev
             text, is_error = await toolbox.call(use.name, use.input)
+            if use.name == "get_document" and not is_error and llm.features.trim:
+                text = compact_document(text)
             llm.tracer.event(name, f"-> {use.name}({json.dumps(use.input)[:80]}){'  [tool error]' if is_error else ''}")
             results.append({"type": "tool_result", "tool_use_id": use.id, "content": text[:6000], "is_error": is_error})
         messages.append({"role": "user", "content": results})
     raise AgentError(f"{name}: no evidence after {max_turns} turns")
+
+
+def compact_document(text: str, preview_chars: int = 280) -> str:
+    """Shrink a get_document result for the retriever: metadata, related ids and a short preview per section.
+
+    The retriever only has to decide *which* sections matter; the analyst later reads the full documents.
+    Sending previews instead of full text keeps the retriever's context (re-sent every turn) small.
+
+    Args:
+        text: JSON text of a get_document result.
+        preview_chars: Characters kept from each section.
+
+    Returns:
+        Compact JSON text (falls back to the original text if it isn't JSON).
+    """
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        return text
+    sections = [{"heading": s["heading"], "preview": s["text"][:preview_chars]
+                 + ("…" if len(s["text"]) > preview_chars else "")} for s in doc.get("sections", [])]
+    keep = {k: doc.get(k) for k in ("doc_id", "doc_type", "title", "services", "severity", "related")}
+    return json.dumps({**keep, "sections": sections, "note": "previews only; full text goes to the analyst"},
+                      ensure_ascii=False)
 
 
 def _with_note(content: str | list, note: str) -> str | list:

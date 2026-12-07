@@ -32,7 +32,52 @@ PRICES: dict[str, tuple[float, float]] = {
     "claude-opus-5-5": (4.00, 20.00),
 }
 
+# Cache pricing multipliers on the base input price (prompt-caching docs, Dec 2026):
+# writes (5-minute TTL) cost 1.25x; reads cost 0.1x (Haiku) or 0.05x (Sonnet/Opus).
+CACHE_WRITE_MULT = 1.25
+CACHE_READ_MULT = {HAIKU: 0.10, SONNET: 0.05, "claude-opus-5-5": 0.05}
+
 T = TypeVar("T", bound=BaseModel)
+
+
+@dataclass(frozen=True)
+class Features:
+    """Milestone-4 optimisations, each switchable so `rc bench` can measure before vs after on the same code.
+
+    Attributes:
+        cache: Prompt caching (top-level `cache_control`, automatic breakpoint) on every call. RC_CACHE.
+        trim: Retrievers see compact documents (headings + previews), not full text. RC_TRIM.
+        doc_cache: Documents fetched once per question and shared by all agents. RC_DOC_CACHE.
+        planner: "v2" = distinct, short angles (fewer for simple questions); "v1" = milestone-3 prompt. RC_PLANNER.
+    """
+
+    cache: bool = True
+    trim: bool = True
+    doc_cache: bool = True
+    planner: str = "v2"
+
+    @classmethod
+    def from_env(cls) -> "Features":
+        """Read switches from environment variables ("0"/"off"/"false" disables).
+
+        Returns:
+            Features with defaults (all optimisations on) for unset variables.
+        """
+        import os
+
+        def on(name: str) -> bool:
+            """Whether a boolean switch is enabled.
+
+            Args:
+                name: Environment variable name.
+
+            Returns:
+                False only for "0", "off", "false", "no".
+            """
+            return os.environ.get(name, "1").strip().lower() not in {"0", "off", "false", "no"}
+
+        return cls(cache=on("RC_CACHE"), trim=on("RC_TRIM"), doc_cache=on("RC_DOC_CACHE"),
+                   planner=os.environ.get("RC_PLANNER", "v2"))
 
 
 class AgentError(RuntimeError):
@@ -49,7 +94,9 @@ class CallRecord:
         input_tokens: Prompt tokens billed.
         output_tokens: Completion tokens billed.
         ms: Wall-clock latency in milliseconds.
-        cost_usd: Estimated cost from PRICES.
+        cost_usd: Estimated cost from PRICES, including cache writes and reads.
+        cache_write: Tokens written to the prompt cache (billed at 1.25x).
+        cache_read: Tokens read from the prompt cache (billed at 0.05-0.1x).
     """
 
     agent: str
@@ -58,6 +105,8 @@ class CallRecord:
     output_tokens: int
     ms: int
     cost_usd: float
+    cache_write: int = 0
+    cache_read: int = 0
 
 
 @dataclass
@@ -85,12 +134,15 @@ class Tracer:
         """Sum tokens and cost over all calls.
 
         Returns:
-            {"calls", "input_tokens", "output_tokens", "cost_usd"}.
+            {"calls", "input_tokens", "output_tokens", "cache_write", "cache_read", "cost_usd"}.
+            input_tokens excludes cached tokens (as the API reports it).
         """
         return {
             "calls": len(self.calls),
             "input_tokens": sum(c.input_tokens for c in self.calls),
             "output_tokens": sum(c.output_tokens for c in self.calls),
+            "cache_write": sum(c.cache_write for c in self.calls),
+            "cache_read": sum(c.cache_read for c in self.calls),
             "cost_usd": round(sum(c.cost_usd for c in self.calls), 5),
         }
 
@@ -131,13 +183,14 @@ def block_to_param(block: Any) -> dict:
 class LLM:
     """Async Claude client used by all agents."""
 
-    def __init__(self, client: Any = None, tracer: Tracer | None = None):
+    def __init__(self, client: Any = None, tracer: Tracer | None = None, features: Features | None = None):
         """Create the wrapper.
 
         Args:
             client: An `anthropic.AsyncAnthropic` (or a test fake with `.messages.create`). None creates a
                 real client with a 60 s timeout and 3 automatic retries (rate limits, 5xx, connection drops).
             tracer: Where calls are recorded; a new Tracer if None.
+            features: Optimisation switches; read from the environment if None.
         """
         if client is None:
             from anthropic import AsyncAnthropic
@@ -145,6 +198,7 @@ class LLM:
             client = AsyncAnthropic(timeout=60.0, max_retries=3)
         self.client = client
         self.tracer = tracer or Tracer()
+        self.features = features or Features.from_env()
 
     async def create(self, *, agent: str, model: str, system: str, messages: list[dict],
                      tools: list[dict] | None = None, tool_choice: dict | None = None,
@@ -174,6 +228,10 @@ class LLM:
             kwargs["tool_choice"] = tool_choice
         if output_config:
             kwargs["output_config"] = output_config
+        if self.features.cache:
+            # Automatic caching: the breakpoint moves to the last cacheable block, so each turn of an agent loop
+            # reuses the previous turn's prefix. Prompts under 512 tokens are simply not cached (no error).
+            kwargs["cache_control"] = {"type": "ephemeral"}
         start = time.perf_counter()
         try:
             msg = await self.client.messages.create(**kwargs)
@@ -184,10 +242,13 @@ class LLM:
         ms = int((time.perf_counter() - start) * 1000)
         pin, pout = PRICES.get(model, (0.0, 0.0))
         u = msg.usage
-        self.tracer.calls.append(CallRecord(
-            agent=agent, model=model, input_tokens=u.input_tokens, output_tokens=u.output_tokens, ms=ms,
-            cost_usd=(u.input_tokens * pin + u.output_tokens * pout) / 1_000_000,
-        ))
+        cw = getattr(u, "cache_creation_input_tokens", 0) or 0
+        cr = getattr(u, "cache_read_input_tokens", 0) or 0
+        cost = (u.input_tokens * pin + cw * pin * CACHE_WRITE_MULT + cr * pin * CACHE_READ_MULT.get(model, 0.1)
+                + u.output_tokens * pout) / 1_000_000
+        self.tracer.calls.append(CallRecord(agent=agent, model=model, input_tokens=u.input_tokens,
+                                            output_tokens=u.output_tokens, ms=ms, cost_usd=cost,
+                                            cache_write=cw, cache_read=cr))
         return msg
 
     async def structured(self, *, agent: str, model: str, system: str, user: str, schema: type[T],
@@ -226,7 +287,7 @@ class LLM:
             try:
                 return schema.model_validate_json(text)
             except ValidationError as e:
-                error = str(e)[:800]
+                error = " ".join(str(e).split())[:800]  # one line: it ends up in a CLI error message
             if attempt == 0:
                 self.tracer.event(agent, f"invalid {tool_name} output, asking for a fix: {error[:100]}")
                 messages += [{"role": "assistant", "content": text or "(empty)"},

@@ -1,0 +1,91 @@
+{
+  "label": "baseline",
+  "features": {
+    "cache": false,
+    "trim": false,
+    "doc_cache": false,
+    "planner": "v1"
+  },
+  "questions": [
+    {
+      "question": "payments slow after the provider started struggling",
+      "route": "triage",
+      "seconds": 40.3,
+      "calls": 16,
+      "input_tokens": 62758,
+      "output_tokens": 8705,
+      "cache_write": 0,
+      "cache_read": 0,
+      "cost_usd": 0.08191,
+      "get_document_mcp_calls": 10,
+      "documents": [
+        "RB-005",
+        "INC-2026-021",
+        "RB-001",
+        "RB-006"
+      ],
+      "cited_ids": [
+        "INC-2026-021",
+        "RB-001",
+        "RB-005",
+        "RB-006"
+      ],
+      "approved": true,
+      "rounds": 2
+    },
+    {
+      "question": "have we ever had an outage caused by an expired certificate?",
+      "route": "history",
+      "seconds": 27.4,
+      "calls": 15,
+      "input_tokens": 62316,
+      "output_tokens": 6681,
+      "cache_write": 0,
+      "cache_read": 0,
+      "cost_usd": 0.05476,
+      "get_document_mcp_calls": 5,
+      "documents": [
+        "INC-2026-014",
+        "RB-003",
+        "RB-001"
+      ],
+      "cited_ids": [
+        "INC-2026-014",
+        "RB-001",
+        "RB-003"
+      ],
+      "approved": true,
+      "rounds": 1
+    },
+    {
+      "question": "what does RB-002 say about checking clients after a failover?",
+      "route": "lookup",
+      "seconds": 10.5,
+      "calls": 4,
+      "input_tokens": 4481,
+      "output_tokens": 950,
+      "cache_write": 0,
+      "cache_read": 0,
+      "cost_usd": 0.01677,
+      "get_document_mcp_calls": 1,
+      "documents": [
+        "RB-002"
+      ],
+      "cited_ids": [
+        "RB-002"
+      ],
+      "approved": true,
+      "rounds": 2
+    }
+  ],
+  "totals": {
+    "calls": 35,
+    "input_tokens": 129555,
+    "output_tokens": 16336,
+    "cache_write": 0,
+    "cache_read": 0,
+    "cost_usd": 0.15344,
+    "seconds": 78.2,
+    "get_document_mcp_calls": 16
+  }
+}

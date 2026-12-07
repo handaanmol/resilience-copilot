@@ -31,9 +31,12 @@ uv run rc doctor                # check setup
 uv run rc ingest --recreate     # build the index
 uv run rc search "..." / rc compare "..." / rc trace "..." / rc chunks INC-2026-021
 uv run rc ask "..." --trace     # multi-agent answer (needs ANTHROPIC_API_KEY in the environment)
+uv run rc ask --resume RUN_ID   # resume a failed/timed-out run from checkpoints; `rc runs` lists runs
+uv run rc eval                  # retrieval eval on evals/golden.json (offline)
+uv run rc bench --label X [--baseline]   # measure agents (real API); --compare A.json B.json
 uv run rc-mcp                   # MCP server (stdio); normally launched by a client via .mcp.json
 npx @modelcontextprotocol/inspector uv run rc-mcp   # inspect tools in a browser
-uv run pytest                   # offline tests (hash embedder, temp Qdrant), 29 tests incl. agents (fake Claude) and docstring check
+uv run pytest                   # offline tests (hash embedder, temp Qdrant), 42 tests incl. agents + chaos (fake Claude), evals, docstrings
 ```
 
 ## Layout
@@ -46,10 +49,10 @@ uv run pytest                   # offline tests (hash embedder, temp Qdrant), 29
 1. ✅ Retrieval: corpus, heading-aware chunking, local embeddings, Qdrant hybrid search, `rc` CLI
 2. ✅ MCP server: tools `search_knowledge_base`, `get_document`, `add_note`; resource `kb://services`; prompt `triage_incident`; structured ToolErrors; `.mcp.json`
 3. ✅ Multi-agent: router + orchestrator-workers (parallel retrievers, analyst, writer) + reviewer (evaluator-optimizer); `rc ask`
-4. ⏳ Reliability: JSON-schema output, prompt caching, context management, retries/timeouts, chaos tests
-5. Evals: golden questions, scored before/after a prompt change
-6. Claude Code config: CLAUDE.md, a subagent, a hook, `.mcp.json`
-7. Repo polish: README diagram, demo GIF, skill-mapping table
+4. ✅ Reliability: structured output, caching, trimmed context, shared docs, deadline, MCP timeout, partial answers, checkpoints/resume, audit log, chaos tests
+5. ✅ Evals: `rc eval` (retrieval, offline); LLM-judged answer evals next
+6. ✅ Claude Code config: `.claude/agents/incident-triager.md`, hooks (protect postmortems, docstrings), `.claude/settings.json`, `.mcp.json`
+7. ⏳ Polish: demo GIF; LLM-judged evals
 
 ## Docs to keep current (part of "done" for every milestone)
 Update all of these in the same change as the code, never later:
@@ -84,6 +87,15 @@ Every module, class, function and method, in `src/` and `tests/`, nested helpers
 - Agents reach data only through MCP (`Toolbox`), with the fewest tools they need.
 - Every Claude call goes through `LLM.create()` so it's traced and priced. Update `PRICES` when models change.
 - New agent behaviour needs an offline test in `tests/test_agents.py` (FakeClient).
+- Optimisations go behind a `Features` switch (env var) so `rc bench --baseline` can measure before vs after. Never claim a
+  saving without a bench result in `bench/results/`.
+- Cost math must include cache writes (1.25x) and reads (0.1x Haiku, 0.05x Sonnet/Opus); `input_tokens` excludes cached tokens.
+
+## Reliability rules
+- Every pipeline stage goes through `run.stage(name, Type, compute)` so it is checkpointed and resumable.
+- Never let a tool or server failure become a guess: MCP failures become BACKEND_UNAVAILABLE tool errors, and an
+  answer without documents says the knowledge base is unavailable.
+- A new failure mode gets a chaos test in `tests/test_chaos.py` stating the expected behaviour.
 
 ## Conventions
 - Errors are part of the interface: raise `StoreError`/`EmbedderError`/`CorpusError` with one actionable sentence; the CLI prints it, no traceback.

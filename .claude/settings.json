@@ -1,0 +1,28 @@
+{
+  "enabledMcpjsonServers": ["resilience-copilot"],
+  "permissions": {
+    "allow": [
+      "mcp__resilience-copilot__search_knowledge_base",
+      "mcp__resilience-copilot__get_document",
+      "Bash(uv run pytest:*)",
+      "Bash(uv run rc search:*)",
+      "Bash(uv run rc trace:*)",
+      "Bash(uv run rc eval:*)"
+    ],
+    "ask": ["mcp__resilience-copilot__add_note"]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|MultiEdit|Write",
+        "hooks": [{ "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/protect_postmortems.py\"" }]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|MultiEdit|Write",
+        "hooks": [{ "type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/check_docstrings.py\"" }]
+      }
+    ]
+  }
+}

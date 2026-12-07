@@ -11,7 +11,7 @@ whether an agent is actually reliable.
 - **Local by default**: the vector database and the embedding model run on your laptop. The only external call is the Claude API (used by the agents; you bring your own key).
 - **Synthetic data**: all runbooks and postmortems describe a fictional company, *Acme Pay*. They are modelled on well-known public failure patterns, and none of them is a real incident.
 
-> **Status:** built in public, one milestone at a time. ✅ Milestone 1 (retrieval), ✅ 2 (MCP server) and ✅ 3 (multi-agent workflow) are done. See the [roadmap](#roadmap).
+> **Status:** built in public, one milestone at a time. ✅ Retrieval, ✅ MCP server, ✅ multi-agent workflow, ✅ reliability (checkpoints, audit log, chaos tests, caching), ✅ evals and ✅ Claude Code config are done. See the [roadmap](#roadmap).
 
 ---
 
@@ -178,12 +178,85 @@ flowchart TB
 - **Least privilege:** retrievers get read-only tools; nothing in the pipeline calls `add_note`.
 - **Costs are visible:** every run prints tokens and estimated cost; `--trace` shows each agent's calls.
 
-### 9. Tests: `tests/`
-Offline pytest suite (29 tests, no API key needed): the hash embedder plus a temporary embedded Qdrant.
+### 9. Reliability and cost: measured, not guessed
+Each optimisation is behind a switch, so `rc bench` measures **before vs after on the same code** (3 fixed questions, real API):
+
+```bash
+uv run rc bench --label baseline --baseline
+uv run rc bench --label optimized
+uv run rc bench --compare bench/results/baseline.json bench/results/optimized.json
+```
+
+| Switch (env var, default on) | What it does | Why |
+|---|---|---|
+| `RC_CACHE` | **Prompt caching**: top-level `cache_control` (automatic breakpoint) on every call | agent loops re-send the same growing prefix every turn; cached reads cost 0.05–0.1× |
+| `RC_TRIM` | Retrievers see **document previews** (headings + 280 chars), not full text; the analyst still reads full documents | a retriever only decides *which* sections matter; full text bloated its context ~4× per question |
+| `RC_DOC_CACHE` | **Shared documents**: each document fetched over MCP once per question, even when parallel agents ask at the same moment | 3 retrievers fetched the same 3 docs: 7 calls for 3 documents |
+| `RC_PLANNER=v2` | Orchestrator plans **distinct, short** angles (symptom / cause / fix), 1 for narrow questions | v1 produced overlapping 30-word angles, so the retrievers duplicated work |
+
+Before/after results: see `bench/results/` *(table added after the first measured run)*.
+
+### 10. Checkpoints and audit log: `agents/runs.py`
+Every `rc ask` creates a run folder, `.data/runs/<run_id>/`:
+- **Checkpoints:** each stage's typed output is saved as soon as it finishes (`route.json`, `plan.json`, `evidence.json`, `documents.json`, `findings.json`, `draft_N.json`, `review_N.json`). If a run fails or hits its deadline, `uv run rc ask --resume <run_id>` loads the finished stages and runs only the rest, so you don't pay for the retrievers twice.
+- **Audit log:** `trace.json` is written for every run, including failed ones. It records the status (`ok` / `partial` / `failed` / `timeout`), every Claude call (tokens, cache use, cost, ms), every event (tool calls, review verdicts), the documents used and the final answer. `uv run rc runs` lists recent runs with status and cost.
+
+### 11. Failure handling and chaos tests: `tests/test_chaos.py`
+| Failure injected | What happens |
+|---|---|
+| MCP server down (broken pipe, timeout) | Tools return `BACKEND_UNAVAILABLE`, and the answer says the knowledge base is unavailable. **No model is asked to guess.** |
+| Search finds nothing relevant | "I couldn't find anything relevant…"; no writer call, no invented citations |
+| Agent sends invalid tool input | The schema error comes back as a tool error; the agent corrects itself and the run completes |
+| One retriever crashes | The others' evidence is used; the answer is marked **Partial**, and the audit status is `partial` |
+| Claude too slow | The overall deadline (`RC_DEADLINE_S`, default 180 s) stops the run; the error names the run; `--resume` finishes it without re-running completed stages |
+| Malformed model output twice | One clear error naming the agent and the run to resume; audit status `failed` |
+
+Limits: each Claude call has a 60 s timeout and 3 automatic retries (rate limits, 5xx, dropped connections). Each MCP request has a 30 s timeout (`RC_TOOL_TIMEOUT_S`). The retriever is capped at 6 turns, and the writer at 2 revisions.
+
+### 12. Evals: `evals/`
+`uv run rc eval` scores retrieval on 10 golden questions (`evals/golden.json`) for dense, sparse and hybrid search. It runs offline and costs nothing. Results on the real model (`bge-small`):
+
+| mode | hit@3 | recall@5 | MRR |
+|---|---|---|---|
+| dense | 1.00 | 1.00 | **0.95** |
+| sparse | 1.00 | 0.95 | 0.88 |
+| hybrid | 1.00 | 1.00 | 0.88 |
+
+All modes put a correct document in the top 3 for every question. **On this set, dense alone ranks the right document first more often than hybrid**, so hybrid isn't automatically better. That's why it's measured. The agents compensate by rewriting queries and following `related` links. Next steps: LLM-judged answer evals, and tuning the fusion weights against this set.
+
+### 13. Claude Code configuration: `.claude/`, `CLAUDE.md`, `.mcp.json`
+| File | What it configures |
+|---|---|
+| `CLAUDE.md` | Project memory: rules, stack, commands, documentation rule, MCP and agent rules. Put personal notes in a git-ignored `CLAUDE.local.md`. |
+| `.mcp.json` | Registers the `resilience-copilot` MCP server (stdio, `uv run rc-mcp`) for everyone who opens the repo |
+| `.claude/agents/incident-triager.md` | **Subagent** with read-only MCP tools and a fixed 3-part answer format; Claude delegates live-symptom questions to it |
+| `.claude/hooks/protect_postmortems.py` | **PreToolUse hook**: blocks edits to `data/corpus/postmortems/` (historical records); Claude is told to use `add_note` instead |
+| `.claude/hooks/check_docstrings.py` | **PostToolUse hook**: after any Python edit, reports missing docstrings back to Claude immediately |
+| `.claude/settings.json` | Enables the MCP server, auto-allows the read-only tools and safe commands, **asks** before `add_note` (writes), and wires the hooks |
+
+### 14. Tests: `tests/`
+Offline pytest suite (**42 tests**, no API key needed): the hash embedder plus a temporary embedded Qdrant.
 - `test_retrieval.py`: corpus validation, chunk sizes, exact-token search, hybrid retrieval, filters, failure modes.
 - `test_mcp_server.py`: a real MCP `Client` connected to the server in-process. It checks the tool list and schemas, structured results, filters, and every error path (unknown service, too-short query, unknown doc id, bad id pattern, missing index), plus notes, the resource and the prompt, and that tool descriptions stay model-facing.
-- `test_agents.py`: the whole agent workflow with a **scripted fake Claude** and the real MCP server. It covers routing (out of scope = 1 call, 0 tools), the full triage path with parallel retrievers, the review loop rejecting an invented citation, the lookup short path, recovery from a tool error, invalid structured output, and API failure as one clear error.
+- `test_agents.py`: the whole agent workflow with a **scripted fake Claude** and the real MCP server. It covers routing (out of scope = 1 call, 0 tools), the full triage path with parallel retrievers, the review loop rejecting an invented citation, the lookup short path, recovery from a tool error, invalid structured output, API failure as one clear error, the caching switch, cache-aware cost math, and shared documents under concurrency (one MCP call per document) with trimmed previews.
+- `test_chaos.py`: the 6 injected failures above, plus the audit log on every run.
+- `test_evals.py`: scoring math, and the eval running end to end on the golden set.
 - `test_docstrings.py`: every module, class and function has a docstring (the project's documentation rule, enforced).
+
+---
+
+## What each part practises
+
+| Part | Skill area it practises | Where |
+|---|---|---|
+| Heading-aware chunking + contextual headers, local embeddings, hybrid BM25 + dense with RRF | Retrieval and context design | `chunking.py`, `sparse.py`, `store.py` |
+| MCP server: typed/constrained tool schemas, tool annotations, structured errors with hints, resource + prompt | Tool and MCP design | `mcp_server.py` |
+| Router, orchestrator-workers, parallel retrievers, writer and reviewer loop | Agentic patterns (routing, orchestration, parallelization, evaluator-optimizer) | `agents/` |
+| Pydantic hand-offs via `output_config` JSON schema | Structured output | `agents/llm.py` |
+| Automatic prompt caching, cache-aware cost math, trimmed context, shared documents, `rc bench` | Cost, latency and context management | `agents/llm.py`, `bench.py` |
+| Timeouts, retries, deadlines, partial answers, checkpoints/resume, audit log, chaos tests | Reliability and error handling | `agents/pipeline.py`, `agents/runs.py`, `tests/test_chaos.py` |
+| Golden questions, hit@3 / recall@5 / MRR, before/after | Evaluation | `evals/`, `evals.py` |
+| `CLAUDE.md` (+ git-ignored `CLAUDE.local.md`), `.mcp.json`, subagent, hooks, permissions | Claude Code configuration | `CLAUDE.md`, `.mcp.json`, `.claude/` |
 
 ---
 
@@ -216,6 +289,10 @@ uv run rc ask "payments slow, card processor returning 429" --trace
 | `uv run rc search "q" [-k 5] [--mode hybrid\|dense\|sparse] [--type runbook\|postmortem] [--service NAME]` | Search, with snippets |
 | `uv run rc compare "q"` | Same query in dense, sparse and hybrid mode side by side; the easiest way to *see* why hybrid wins |
 | `uv run rc ask "q" [--trace]` | **Answer with the Claude agents** (needs `ANTHROPIC_API_KEY`); `--trace` shows agents, tool calls, tokens, cost |
+| `uv run rc ask --resume RUN_ID` | Resume a failed or timed-out run from its checkpoints |
+| `uv run rc runs` | List recent runs (audit logs) with status and cost |
+| `uv run rc eval` | Retrieval quality on the golden questions (hit@3, recall@5, MRR), offline |
+| `uv run rc bench [--label L] [--baseline]` | Measure calls, tokens, cache use, cost and time on 3 fixed questions (real API); `--compare A B` prints a before/after table |
 | `uv run rc-mcp` | Start the MCP server on stdio (normally started *by* an MCP client, not by hand) |
 | `npx @modelcontextprotocol/inspector uv run rc-mcp` | Open MCP Inspector against the server: list and call tools, read the resource, run the prompt |
 | `uv run rc trace "q"` | **Learning tool:** every step for one query (tokens, vectors, dense/sparse rankings, RRF fusion, inside the winning chunk) |
@@ -276,6 +353,7 @@ resilience-copilot/
 ├── .python-version            # 3.13
 ├── docker-compose.yml         # optional Qdrant server
 ├── .mcp.json                  # registers the MCP server for Claude Code
+├── .claude/                   # subagent, hooks, settings for Claude Code
 ├── data/corpus/
 │   ├── runbooks/              # RB-001 … RB-006
 │   ├── postmortems/           # INC-2026-014 … INC-2026-042
@@ -288,13 +366,17 @@ resilience-copilot/
 │   ├── sparse.py              # BM25 sparse vectors
 │   ├── store.py               # Qdrant: hybrid search, filters, clear errors
 │   ├── cli.py                 # `rc` command
+│   ├── bench.py               # `rc bench`: before/after measurements
+│   ├── evals.py               # `rc eval`: retrieval scores on the golden set
 │   ├── mcp_server.py          # `rc-mcp`: MCP tools, resource, prompt, structured errors
 │   └── agents/
 │       ├── llm.py             # Claude client: models, prices, tracing, typed outputs
 │       ├── mcp_tools.py       # MCP client: exposes rc-mcp tools to Claude
 │       ├── roles.py           # router, orchestrator, retriever, analyst, writer, reviewer
 │       └── pipeline.py        # wires them: answer(question)
-├── tests/                     # offline pytest suite (retrieval + MCP server)
+├── bench/results/             # saved `rc bench` runs (JSON)
+├── evals/                     # golden.json + results/
+├── tests/                     # offline pytest suite (retrieval, MCP server, agents, docstrings)
 └── docs/
     ├── BRIEF.md               # goals and decision log
     ├── SETUP.md               # install guide: prerequisites, macOS + Windows, troubleshooting
@@ -310,10 +392,10 @@ resilience-copilot/
 | 1 | Retrieval: corpus, chunking, local embeddings, Qdrant hybrid search, CLI | ✅ |
 | 2 | Local **MCP server**: 3 tools, 1 resource, 1 prompt, structured errors, MCP Inspector, `.mcp.json` | ✅ |
 | 3 | **Multi-agent workflow** on Claude: routing, orchestrator-workers, parallelization, evaluator-optimizer | ✅ |
-| 4 | **Reliability**: structured output, prompt caching, context management, retries/timeouts, **chaos tests** | ⏳ next |
-| 5 | **Evals**: golden question set, before/after a prompt change | |
-| 6 | **Claude Code** config: CLAUDE.md, subagent, hook, `.mcp.json` | |
-| 7 | Architecture diagram, demo GIF, **skill-mapping** table | |
+| 4 | **Reliability**: structured output, prompt caching, context management, timeouts, deadlines, partial answers, checkpoints/resume, audit log, **chaos tests** | ✅ |
+| 5 | **Evals**: golden questions, retrieval hit@3 / recall@5 / MRR (LLM-judged answer evals: next) | ✅ |
+| 6 | **Claude Code** config: CLAUDE.md, subagent, hooks, permissions, `.mcp.json` | ✅ |
+| 7 | Diagrams and **skill-mapping** table ✅ · demo GIF and LLM-judged evals | next |
 
 ---
 
